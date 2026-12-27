@@ -25,7 +25,11 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -48,9 +52,12 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
@@ -61,6 +68,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -79,10 +87,12 @@ import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppC
         "spring.ai.openai.api-key=test-key",
         "spring.docker.compose.enabled=false"
 })
+@Import(V1ExpensesIT.MutableClockConfig.class)
 @Testcontainers
 class V1ExpensesIT {
 
     private static final ZoneId BUENOS_AIRES = ZoneId.of("America/Argentina/Buenos_Aires");
+    private static final Instant INITIAL_NOW = Instant.parse("2026-03-15T15:00:00Z");
 
     @Container
     private static final PostgreSQLContainer<?> POSTGRESQL = new PostgreSQLContainer<>("postgres:16-alpine")
@@ -155,6 +165,9 @@ class V1ExpensesIT {
     @Autowired
     private PasswordHasher passwordHasher;
 
+    @Autowired
+    private MutableClock clock;
+
     @LocalServerPort
     private int port;
 
@@ -162,6 +175,7 @@ class V1ExpensesIT {
 
     @BeforeEach
     void setUp() {
+        clock.set(INITIAL_NOW);
         mockMvc = webAppContextSetup(context)
                 .apply(springSecurity())
                 .build();
@@ -172,7 +186,7 @@ class V1ExpensesIT {
     void shouldRejectInvalidGetAndPutRequestsWith400ProblemJsonNamingFieldWithoutRepeatingValueAndLeavingStateUnchanged() throws Exception {
         String token = tokenFor(UUID.randomUUID(), "validation@example.com");
         UUID validId = UUID.randomUUID();
-        long now = Instant.now().toEpochMilli();
+        long now = clock.millis();
 
         // Seed one valid expense so we can prove rejected requests never mutate stored data or change log
         mockMvc.perform(put("/v1/expenses/{id}", validId)
@@ -396,19 +410,18 @@ class V1ExpensesIT {
         UUID id = UUID.randomUUID();
 
         // 1. Future updatedAt clamped to server clock (Rule 5)
-        long farFuture = Instant.now().plusSeconds(3600).toEpochMilli();
-        long beforeCall = Instant.now().toEpochMilli();
+        long serverNow = clock.millis();
+        long farFuture = serverNow + 3_600_000L;
         MvcResult createResult = mockMvc.perform(put("/v1/expenses/{id}", id)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(expenseJson(id.toString(), "Initial", 2000, "ARS", "comida", "2026-03-12", false, farFuture)))
                 .andExpect(status().isOk())
                 .andReturn();
-        long afterCall = Instant.now().toEpochMilli();
 
         Long storedUpdatedAt = jdbcTemplate.queryForObject(
                 "SELECT updated_at FROM transaction_entity WHERE external_id = ?", Long.class, id);
-        assertThat(storedUpdatedAt).isBetween(beforeCall, afterCall);
+        assertThat(storedUpdatedAt).isEqualTo(serverNow);
         assertThat(createResult.getResponse().getContentAsString()).contains("\"updatedAt\":" + storedUpdatedAt);
 
         // occurred_at is 12:00 America/Argentina/Buenos_Aires of 2026-03-12
@@ -442,9 +455,8 @@ class V1ExpensesIT {
         assertThat(((Number) tieLog.get("amount")).longValue()).isEqualTo(2500L);
 
         // 4. Higher updatedAt replaces stored, preserves occurred_at when day unchanged, logs replaced record
+        clock.advance(Duration.ofMillis(10));
         long newer = storedUpdatedAt + 10;
-        // Wait briefly so server clock >= newer
-        Thread.sleep(25);
         mockMvc.perform(put("/v1/expenses/{id}", id)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -471,10 +483,11 @@ class V1ExpensesIT {
         assertThat(countChangeLogs()).isEqualTo(3);
 
         // 6. Rule 4: deleted=false with HIGHER updatedAt loses to stored deleted=true
+        clock.advance(Duration.ofMillis(10));
         mockMvc.perform(put("/v1/expenses/{id}", id)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + aliceToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(expenseJson(id.toString(), "Resurrect attempt", 4000, "ARS", "comida", "2026-03-12", false, Instant.now().toEpochMilli())))
+                        .content(expenseJson(id.toString(), "Resurrect attempt", 4000, "ARS", "comida", "2026-03-12", false, clock.millis())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.deleted").value(true))
                 .andExpect(jsonPath("$.description").value("Deleted"));
@@ -573,7 +586,7 @@ class V1ExpensesIT {
         UUID arsCustomId = UUID.randomUUID();
         UUID usdId = UUID.randomUUID();
         UUID deletedId = UUID.randomUUID();
-        String todayDay = LocalDate.now(BUENOS_AIRES).toString();
+        String todayDay = LocalDate.now(clock.withZone(BUENOS_AIRES)).toString();
 
         putExpense(token, arsCustomId, "App ARS custom cat", 5000, "ARS", "my-custom-cat", todayDay, false, 1000);
         putExpense(token, usdId, "App USD", 9000, "USD", "comida", todayDay, false, 1000);
@@ -697,7 +710,8 @@ class V1ExpensesIT {
         String token = tokenFor(sub, email);
         UUID id = UUID.randomUUID();
 
-        long originalFuture = Instant.now().toEpochMilli() + 2000;
+        long serverNow = clock.millis();
+        long originalFuture = serverNow + 2_000L;
         String body = expenseJson(id.toString(), "Coffee", 100, "ARS", "comida", "2026-03-20", false, originalFuture);
 
         String first = mockMvc.perform(put("/v1/expenses/{id}", id)
@@ -705,6 +719,7 @@ class V1ExpensesIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.updatedAt").value(serverNow))
                 .andExpect(jsonPath("$.clientUpdatedAt").doesNotExist())
                 .andReturn().getResponse().getContentAsString();
         assertThat(countChangeLogs()).isZero();
@@ -719,8 +734,8 @@ class V1ExpensesIT {
         assertThat(beforePass).isEqualTo(first);
         assertThat(countChangeLogs()).isZero();
 
-        // Retry after real server clock passes originalFuture
-        Thread.sleep(2500);
+        // Retry after server clock passes originalFuture
+        clock.advance(Duration.ofMillis(2_500));
         String afterPass = mockMvc.perform(put("/v1/expenses/{id}", id)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -825,5 +840,60 @@ class V1ExpensesIT {
         );
         jwt.sign(new ECDSASigner(signingKey));
         return jwt.serialize();
+    }
+
+    @TestConfiguration
+    static class MutableClockConfig {
+        @Bean
+        @Primary
+        MutableClock testClock() {
+            return new MutableClock(INITIAL_NOW);
+        }
+    }
+
+    static final class MutableClock extends Clock {
+        private final AtomicReference<Instant> current;
+
+        MutableClock(Instant initial) {
+            this.current = new AtomicReference<>(initial);
+        }
+
+        void set(Instant instant) {
+            current.set(instant);
+        }
+
+        void advance(Duration duration) {
+            current.updateAndGet(instant -> instant.plus(duration));
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return new Clock() {
+                @Override
+                public ZoneId getZone() {
+                    return zone;
+                }
+
+                @Override
+                public Clock withZone(ZoneId other) {
+                    return MutableClock.this.withZone(other);
+                }
+
+                @Override
+                public Instant instant() {
+                    return current.get();
+                }
+            };
+        }
+
+        @Override
+        public Instant instant() {
+            return current.get();
+        }
     }
 }

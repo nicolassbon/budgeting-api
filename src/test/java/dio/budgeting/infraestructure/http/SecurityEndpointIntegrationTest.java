@@ -17,6 +17,10 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -34,8 +38,9 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Clock;
-import java.time.YearMonth;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.UUID;
 
@@ -59,8 +64,10 @@ import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppC
         "spring.docker.compose.enabled=false",
         "ai.interpret.rate-limit.requests-per-minute=1"
 })
+@Import(SecurityEndpointIntegrationTest.FixedClockConfig.class)
 @Testcontainers
 class SecurityEndpointIntegrationTest {
+    private static final Instant FIXED_NOW = Instant.parse("2026-06-15T12:00:00Z");
     @Container
     private static final PostgreSQLContainer<?> POSTGRESQL = new PostgreSQLContainer<>("postgres:16-alpine")
             .withDatabaseName("budgeting")
@@ -329,7 +336,7 @@ class SecurityEndpointIntegrationTest {
     void shouldExcludeOutOfPeriodTransactionsFromDashboardSummary() throws Exception {
         MockHttpSession aliceSession = registerAndLogin(uniqueEmail());
         MockHttpSession bobSession = registerAndLogin(uniqueEmail());
-        YearMonth currentMonth = YearMonth.now(Clock.systemUTC());
+        YearMonth currentMonth = YearMonth.from(FIXED_NOW.atZone(ZoneOffset.UTC));
         String currentPeriodDate = currentMonth.atDay(15).atTime(12, 0).toInstant(ZoneOffset.UTC).toString();
         String previousPeriodDate = currentMonth.minusMonths(1)
                 .atDay(15)
@@ -385,7 +392,6 @@ class SecurityEndpointIntegrationTest {
     void shouldDefaultCreatedTransactionToCurrentTimestampWhenDateOmitted() throws Exception {
         MockHttpSession session = registerAndLogin(uniqueEmail());
 
-        Instant before = Instant.now();
         mockMvc.perform(post("/transactions")
                         .with(csrf())
                         .session(session)
@@ -398,13 +404,13 @@ class SecurityEndpointIntegrationTest {
                                 }
                                 """))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.date").isNotEmpty());
-        Instant after = Instant.now();
+                .andExpect(jsonPath("$.date").value(FIXED_NOW.toString()));
 
+        String fixedDate = LocalDate.ofInstant(FIXED_NOW, ZoneOffset.UTC).toString();
         String response = mockMvc.perform(get("/transactions")
                         .session(session)
-                        .param("from", before.minusSeconds(60).toString().substring(0, 10))
-                        .param("to", after.plusSeconds(60).toString().substring(0, 10)))
+                        .param("from", fixedDate)
+                        .param("to", fixedDate))
                 .andExpect(status().isOk())
                 .andReturn()
                 .getResponse()
@@ -588,5 +594,14 @@ class SecurityEndpointIntegrationTest {
                   "date": "%s"
                 }
                 """.formatted(description, category, amount, date);
+    }
+
+    @TestConfiguration
+    static class FixedClockConfig {
+        @Bean
+        @Primary
+        Clock testClock() {
+            return Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
+        }
     }
 }
