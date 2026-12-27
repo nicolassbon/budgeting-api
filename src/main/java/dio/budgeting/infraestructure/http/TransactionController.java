@@ -18,6 +18,7 @@ import dio.budgeting.infraestructure.http.request.TransactionRequest;
 import dio.budgeting.infraestructure.http.response.InterpretResponse;
 import dio.budgeting.infraestructure.http.response.TransactionHistoryHttpResponse;
 import dio.budgeting.infraestructure.http.response.TransactionResponse;
+import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.io.Resource;
@@ -38,6 +39,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -103,8 +105,9 @@ public class TransactionController {
     }
 
     @ExceptionHandler(TransactionNotFoundException.class)
-    @ResponseStatus(HttpStatus.NOT_FOUND)
-    void handleTransactionNotFound() {
+    void handleTransactionNotFound(HttpServletResponse response) throws IOException {
+        // sendError goes through /error, which writes the JSON body clients already receive.
+        response.sendError(HttpStatus.NOT_FOUND.value());
     }
 
     @PostMapping(value = "/ai", consumes = MediaType.MULTIPART_FORM_DATA_VALUE, produces = "audio/mp3")
