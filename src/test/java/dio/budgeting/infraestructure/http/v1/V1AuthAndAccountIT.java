@@ -115,6 +115,8 @@ class V1AuthAndAccountIT {
     private static final AtomicInteger jwksRequestCount = new AtomicInteger();
     private static final AtomicInteger jwksRequestsAtStartup = new AtomicInteger(-1);
     private static volatile boolean jwksFail;
+    private static volatile long jwksDelayMillis;
+    private static volatile byte[] jwksJson;
 
     @BeforeAll
     static void startJwksServer() throws Exception {
@@ -122,21 +124,30 @@ class V1AuthAndAccountIT {
         wrongSigningKey = new ECKeyGenerator(Curve.P_256).keyID("test-es256-key").generate();
         rsaSigningKey = new RSAKeyGenerator(2048).keyID("test-rsa-key").generate();
 
-        byte[] jwksJson = new JWKSet(List.of(signingKey.toPublicJWK(), rsaSigningKey.toPublicJWK()))
+        jwksJson = new JWKSet(List.of(signingKey.toPublicJWK(), rsaSigningKey.toPublicJWK()))
                 .toString()
                 .getBytes(StandardCharsets.UTF_8);
 
         jwksServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         jwksServer.createContext("/auth/v1/.well-known/jwks.json", exchange -> {
             jwksRequestCount.incrementAndGet();
+            long delayMillis = jwksDelayMillis;
+            if (delayMillis > 0) {
+                try {
+                    Thread.sleep(delayMillis);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             if (jwksFail) {
                 exchange.sendResponseHeaders(500, -1);
                 exchange.close();
                 return;
             }
+            byte[] payload = jwksJson;
             exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, jwksJson.length);
-            exchange.getResponseBody().write(jwksJson);
+            exchange.sendResponseHeaders(200, payload.length);
+            exchange.getResponseBody().write(payload);
             exchange.close();
         });
         jwksServer.start();
@@ -428,6 +439,44 @@ class V1AuthAndAccountIT {
         assertThat(notAcceptableResp.statusCode()).isEqualTo(406);
         assertThat(notAcceptableResp.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("")).startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         assertThat(notAcceptableResp.body()).contains("\"status\":406").contains("\"title\"");
+    }
+
+    @Test
+    void shouldAcceptValidTokenWhenJwksRespondsAfterOneAndAHalfSeconds() throws Exception {
+        HttpClient client = HttpClient.newHttpClient();
+        ECKey slowKey = new ECKeyGenerator(Curve.P_256).keyID("slow-kid-" + UUID.randomUUID()).generate();
+        String email = "slow-jwks-" + UUID.randomUUID() + "@example.com";
+        String token = signEs256(
+                slowKey,
+                UUID.randomUUID().toString(),
+                email,
+                supabaseBaseUrl + "/auth/v1",
+                "authenticated",
+                Instant.now().plusSeconds(300)
+        );
+        byte[] previousJwks = jwksJson;
+        int requestsBefore = jwksRequestCount.get();
+        jwksJson = new JWKSet(List.of(signingKey.toPublicJWK(), rsaSigningKey.toPublicJWK(), slowKey.toPublicJWK()))
+                .toString()
+                .getBytes(StandardCharsets.UTF_8);
+        jwksDelayMillis = 1500L;
+        try {
+            HttpResponse<String> response = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/v1/me"))
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                            .GET()
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse(""))
+                    .startsWith(MediaType.APPLICATION_JSON_VALUE);
+            assertThat(response.body()).contains("\"email\":\"" + email + "\"");
+            assertThat(jwksRequestCount.get()).isGreaterThan(requestsBefore);
+        } finally {
+            jwksDelayMillis = 0L;
+            jwksJson = previousJwks;
+        }
     }
 
     @Test

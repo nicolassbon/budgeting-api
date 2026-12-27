@@ -172,6 +172,7 @@ This is the demo voice flow. It intentionally combines transcription, LLM tool c
    | `POSTGRES_HOST`, `POSTGRES_PORT` | PostgreSQL host and port (defaults: `localhost`, `5432`). |
    | `POSTGRES_SSLMODE` | PostgreSQL JDBC SSL mode (`prefer` by default for local Docker; set `require` in production). |
    | `SUPABASE_URL` | Supabase project base URL used to validate `/v1` ES256 bearer tokens (issuer `<SUPABASE_URL>/auth/v1`, JWKS `<SUPABASE_URL>/auth/v1/.well-known/jwks.json`). |
+   | `SUPABASE_JWKS_CONNECT_TIMEOUT`, `SUPABASE_JWKS_READ_TIMEOUT` | Connect and read timeouts for fetching the Supabase JWKS (defaults: `5s`, `5s`). |
    | `APP_ALLOWED_ORIGINS` | Comma-separated allowed CORS origins for `/v1/**` (empty by default, allowing none, without credentials). |
    | `RESEND_API_KEY`, `RESEND_SENDER` | Optional password reset email delivery. Missing API key skips sending and logs a warning. |
    | `PASSWORD_RESET_BASE_URL`, `PASSWORD_RESET_TOKEN_TTL` | Password reset link base URL and token lifetime. |

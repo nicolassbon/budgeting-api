@@ -2,6 +2,7 @@ package dio.budgeting.application;
 
 import dio.budgeting.application.input.PersistTransactionInput;
 import dio.budgeting.application.input.TransactionHistoryFilters;
+import dio.budgeting.application.port.out.TransactionRunner;
 import dio.budgeting.domain.Category;
 import dio.budgeting.domain.DashboardAggregate;
 import dio.budgeting.domain.Transaction;
@@ -11,20 +12,34 @@ import dio.budgeting.domain.TransactionId;
 import dio.budgeting.domain.TransactionRepository;
 import org.junit.jupiter.api.Test;
 
+import java.time.Clock;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.within;
 
 class TransactionServiceTest {
+
+    private static final TransactionRunner DIRECT_RUNNER = new TransactionRunner() {
+        @Override
+        public <T> T execute(Supplier<T> action) {
+            return action.get();
+        }
+
+        @Override
+        public <T> T executeReadOnly(Supplier<T> action) {
+            return action.get();
+        }
+    };
 
     @Test
     void shouldCreateTransactionByDelegatingToRepositoryAndMappingOutput() {
         var repository = new FakeTransactionRepository();
-        var service = new TransactionService(repository, () -> 42L);
+        Instant fixedNow = Instant.parse("2026-03-15T10:00:00Z");
+        var service = new TransactionService(repository, () -> 42L, null, DIRECT_RUNNER, Clock.fixed(fixedNow, ZoneOffset.UTC));
 
         var output = service.create(new PersistTransactionInput("Supermarket", 1250L, Category.COMIDA, null));
 
@@ -33,8 +48,7 @@ class TransactionServiceTest {
         assertThat(repository.savedTransaction().getAmountCents()).isEqualTo(1250L);
         assertThat(repository.savedTransaction().getCategory()).isEqualTo(Category.COMIDA);
         assertThat(repository.savedTransaction().getOwnerId()).isEqualTo(42L);
-        assertThat(repository.savedTransaction().getOccurredAt())
-                .isCloseTo(Instant.now(), within(5, ChronoUnit.SECONDS));
+        assertThat(repository.savedTransaction().getOccurredAt()).isEqualTo(fixedNow);
 
         assertThat(output.id()).isEqualTo("99");
         assertThat(output.description()).isEqualTo("Supermarket");
