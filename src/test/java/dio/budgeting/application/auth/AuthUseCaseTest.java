@@ -1,5 +1,6 @@
 package dio.budgeting.application.auth;
 
+import dio.budgeting.TestUsers;
 import dio.budgeting.application.port.in.AuthUseCase;
 import dio.budgeting.application.port.out.PasswordHasher;
 import dio.budgeting.application.port.out.TransactionRunner;
@@ -31,38 +32,10 @@ class AuthUseCaseTest {
     };
 
     @Test
-    void shouldRegisterUserWithNormalizedEmailAndEncodedPassword() {
-        var repository = new InMemoryUserRepository();
-        AuthUseCase useCase = new AuthService(repository, FAKE_HASHER, DIRECT_RUNNER);
-
-        AuthenticatedUser created = useCase.register("  User@Example.COM ", "plain-secret");
-
-        assertThat(created.id()).isEqualTo(1L);
-        assertThat(created.email()).isEqualTo("user@example.com");
-        assertThat(created.role()).isEqualTo("USER");
-        assertThat(repository.findByEmail("user@example.com"))
-                .isPresent()
-                .get()
-                .extracting(User::password)
-                .isEqualTo("hashed:plain-secret");
-    }
-
-    @Test
-    void shouldRejectDuplicateEmailOnRegister() {
-        var repository = new InMemoryUserRepository();
-        AuthUseCase useCase = new AuthService(repository, FAKE_HASHER, DIRECT_RUNNER);
-        useCase.register("user@example.com", "secret-1");
-
-        assertThatThrownBy(() -> useCase.register("USER@example.com", "secret-2"))
-                .isInstanceOf(DuplicateEmailException.class)
-                .hasMessageContaining("user@example.com");
-    }
-
-    @Test
     void shouldReturnCurrentUserWithNormalizedEmail() {
         var repository = new InMemoryUserRepository();
-        AuthUseCase useCase = new AuthService(repository, FAKE_HASHER, DIRECT_RUNNER);
-        useCase.register("user@example.com", "secret");
+        AuthUseCase useCase = new AuthService(repository, DIRECT_RUNNER);
+        TestUsers.create(repository, FAKE_HASHER, "  User@Example.COM ", "secret");
 
         AuthenticatedUser current = useCase.currentUser("  USER@Example.com ");
 
@@ -74,9 +47,9 @@ class AuthUseCaseTest {
     @Test
     void shouldRejectBlankEmail() {
         var repository = new InMemoryUserRepository();
-        AuthUseCase useCase = new AuthService(repository, FAKE_HASHER, DIRECT_RUNNER);
+        AuthUseCase useCase = new AuthService(repository, DIRECT_RUNNER);
 
-        assertThatThrownBy(() -> useCase.register("   ", "secret"))
+        assertThatThrownBy(() -> useCase.currentUser("   "))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Email must not be blank");
     }

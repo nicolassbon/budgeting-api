@@ -1,7 +1,11 @@
 package dio.budgeting.infraestructure.http;
 
 import dio.budgeting.BudgetingApplication;
+import dio.budgeting.TestUsers;
+import dio.budgeting.application.port.out.PasswordHasher;
+import dio.budgeting.domain.user.UserRepository;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
@@ -49,11 +53,17 @@ class TransactionNotFoundIT {
     @Value("${local.server.port}")
     private int port;
 
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private PasswordHasher passwordHasher;
+
     @Test
     void shouldReturnJsonErrorBodyWhenUpdatingMissingTransaction() throws Exception {
+        TestUsers.create(userRepository, passwordHasher, "user@example.com", "secret123");
         try (HttpClient client = HttpClient.newHttpClient()) {
             String credentials = "{\"email\":\"user@example.com\",\"password\":\"secret123\"}";
-            assertThat(send(client, "POST", "/auth/register", credentials, CSRF_COOKIE).statusCode()).isEqualTo(201);
             HttpResponse<String> login = send(client, "POST", "/auth/login", credentials, CSRF_COOKIE);
             assertThat(login.statusCode()).isEqualTo(200);
 

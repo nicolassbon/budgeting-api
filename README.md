@@ -8,7 +8,7 @@ The project is intentionally lean. It uses pragmatic layered architecture, Postg
 
 | Area | Endpoints | Purpose |
 |------|-----------|---------|
-| Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` | Email/password registration and session login. |
+| Auth | `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` (`POST /auth/register` returns `403`) | Session login and logout for existing accounts; registration is closed. |
 | Password reset | `POST /auth/forgot-password`, `POST /auth/reset-password` | Token-based reset link flow; email delivery uses Resend when configured. |
 | Budget | `GET /auth/me/weekly-budget`, `PUT /auth/me/weekly-budget` | Read/update the authenticated user's weekly budget. |
 | Transactions | `POST /transactions`, `PUT /transactions/{id}`, `GET /transactions`, `GET /transactions/{category}` | Manual expense creation/update plus owner-scoped history and category lookup. |
@@ -76,10 +76,10 @@ sequenceDiagram
     participant Mail as Resend mail adapter
     participant DB as PostgreSQL
 
-    User->>AuthController: register/login
-    AuthController->>AuthService: normalize email + hash/check password
-    AuthService->>DB: save or load user
-    AuthController-->>User: authenticated user + JSESSIONID on login
+    User->>AuthController: POST /auth/login
+    AuthController->>AuthService: load authenticated user
+    AuthService->>DB: load user
+    AuthController-->>User: authenticated user + JSESSIONID
 
     User->>AuthController: forgot password
     AuthController->>PasswordResetService: requestReset(email)

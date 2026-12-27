@@ -6,20 +6,15 @@ Define registration, login, logout, session, and auth migration behavior for bud
 
 ## Requirements
 
-### Requirement: Register local users
+### Requirement: Reject public registration
 
-The system MUST allow email/password user registration for the MVP, MUST reject duplicate emails, and SHALL create a least-privileged account usable by the protected budgeting endpoints.
+The system MUST close `POST /auth/register` so public account creation is disabled. The endpoint SHALL remain reachable without authentication (subject to CSRF protection), ignore any request body, create no user, and respond with HTTP `403` and `{"error":"registration_closed","message":"Registration is closed"}`.
 
-#### Scenario: Register successfully
-- GIVEN an unused email and valid password
-- WHEN the client submits registration
-- THEN the response SHALL indicate account creation
-- AND the new account SHALL be able to authenticate
-
-#### Scenario: Reject duplicate email
-- GIVEN an existing user email
-- WHEN registration is submitted with that email
-- THEN the response SHALL reject the request without creating a second account
+#### Scenario: Reject registration attempt
+- GIVEN any request to `POST /auth/register` with a valid CSRF token (unused email, existing email, or empty body)
+- WHEN the client submits the request
+- THEN the response SHALL be `403` with `{"error":"registration_closed","message":"Registration is closed"}`
+- AND no user account SHALL be created or modified
 
 ### Requirement: Authenticate with a server-side session
 

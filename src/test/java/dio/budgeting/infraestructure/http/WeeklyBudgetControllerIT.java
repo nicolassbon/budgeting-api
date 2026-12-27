@@ -1,6 +1,9 @@
 package dio.budgeting.infraestructure.http;
 
 import dio.budgeting.BudgetingApplication;
+import dio.budgeting.TestUsers;
+import dio.budgeting.application.port.out.PasswordHasher;
+import dio.budgeting.domain.user.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,6 +50,12 @@ class WeeklyBudgetControllerIT {
 
     @Autowired
     private WebApplicationContext webApplicationContext;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private PasswordHasher passwordHasher;
 
     private MockMvc mockMvc;
 
@@ -172,11 +181,7 @@ class WeeklyBudgetControllerIT {
         String email = uniqueEmail();
         String password = "secret-password";
 
-        mockMvc.perform(post("/auth/register")
-                        .with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(authJson(email, password)))
-                .andExpect(status().isCreated());
+        TestUsers.create(userRepository, passwordHasher, email, password);
 
         var login = mockMvc.perform(post("/auth/login")
                         .with(csrf())

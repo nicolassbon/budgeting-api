@@ -1,7 +1,6 @@
 package dio.budgeting.infraestructure.http;
 
 import dio.budgeting.application.auth.AuthenticatedUser;
-import dio.budgeting.application.auth.DuplicateEmailException;
 import dio.budgeting.application.auth.PasswordResetTokenInvalidException;
 import dio.budgeting.application.port.in.AuthUseCase;
 import dio.budgeting.application.port.in.PasswordResetUseCase;
@@ -39,9 +38,9 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    @ResponseStatus(HttpStatus.CREATED)
-    public AuthenticatedUser register(@RequestBody AuthRequest request) {
-        return authUseCase.register(request.email(), request.password());
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    public ErrorResponse register() {
+        return new ErrorResponse("registration_closed", "Registration is closed");
     }
 
     @PostMapping("/login")
@@ -105,12 +104,6 @@ public class AuthController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
         passwordResetUseCase.resetPassword(request.token(), request.newPassword());
-    }
-
-    @ExceptionHandler(DuplicateEmailException.class)
-    @ResponseStatus(HttpStatus.CONFLICT)
-    ErrorResponse duplicateEmail(DuplicateEmailException exception) {
-        return new ErrorResponse("duplicate_email", exception.getMessage());
     }
 
     @ExceptionHandler({BadCredentialsException.class, IllegalArgumentException.class})

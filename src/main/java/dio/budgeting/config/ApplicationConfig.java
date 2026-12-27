@@ -38,9 +38,8 @@ public class ApplicationConfig {
 
     @Bean
     AuthUseCase authUseCase(UserRepository userRepository,
-                            PasswordHasher passwordHasher,
                             TransactionRunner transactionRunner) {
-        return new AuthService(userRepository, passwordHasher, transactionRunner);
+        return new AuthService(userRepository, transactionRunner);
     }
 
     @Bean

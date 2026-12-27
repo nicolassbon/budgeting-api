@@ -1,8 +1,11 @@
 package dio.budgeting.infraestructure.http;
 
 import dio.budgeting.BudgetingApplication;
+import dio.budgeting.TestUsers;
 import dio.budgeting.application.auth.PasswordResetEmail;
+import dio.budgeting.application.port.out.PasswordHasher;
 import dio.budgeting.application.port.out.PasswordResetMailSender;
+import dio.budgeting.domain.user.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +18,7 @@ import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -33,6 +37,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup;
@@ -63,6 +68,12 @@ class AuthControllerTest {
     @Autowired
     private CapturingPasswordResetMailSender passwordResetMailSender;
 
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private PasswordHasher passwordHasher;
+
     private MockMvc mockMvc;
 
     @BeforeEach
@@ -74,16 +85,67 @@ class AuthControllerTest {
     }
 
     @Test
-    void shouldRegisterLoginExposeCurrentUserAndLogoutSession() throws Exception {
+    void shouldReturnForbiddenAndCreateNothingWhenRegisteringWithNewEmail() throws Exception {
         String email = uniqueEmail();
 
         mockMvc.perform(post("/auth/register")
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(authJson(email, "secret-password")))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.email").value(email))
-                .andExpect(jsonPath("$.role").value("USER"));
+                .andExpect(status().isForbidden())
+                .andExpect(content().json(
+                        """
+                        {"error":"registration_closed","message":"Registration is closed"}
+                        """,
+                        JsonCompareMode.STRICT));
+
+        assertThat(userRepository.findByEmail(email)).isEmpty();
+    }
+
+    @Test
+    void shouldReturnForbiddenAndKeepExistingUserWhenRegisteringWithExistingEmail() throws Exception {
+        String email = uniqueEmail();
+        TestUsers.create(userRepository, passwordHasher, email, "secret-password");
+
+        mockMvc.perform(post("/auth/register")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(authJson(email, "other-password")))
+                .andExpect(status().isForbidden())
+                .andExpect(content().json(
+                        """
+                        {"error":"registration_closed","message":"Registration is closed"}
+                        """,
+                        JsonCompareMode.STRICT));
+
+        mockMvc.perform(post("/auth/login")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(authJson(email, "secret-password")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value(email));
+    }
+
+    @Test
+    void shouldReturnForbiddenWhenRegisteringWithEmptyBody() throws Exception {
+        mockMvc.perform(post("/auth/register")
+                        .with(csrf()))
+                .andExpect(status().isForbidden())
+                .andExpect(content().json(
+                        """
+                        {"error":"registration_closed","message":"Registration is closed"}
+                        """,
+                        JsonCompareMode.STRICT));
+
+        mockMvc.perform(post("/auth/register"))
+                .andExpect(status().isForbidden())
+                .andExpect(content().string(""));
+    }
+
+    @Test
+    void shouldLoginExposeCurrentUserAndLogoutSession() throws Exception {
+        String email = uniqueEmail();
+        TestUsers.create(userRepository, passwordHasher, email, "secret-password");
 
         var login = mockMvc.perform(post("/auth/login")
                         .with(csrf())
@@ -106,17 +168,12 @@ class AuthControllerTest {
 
         mockMvc.perform(get("/auth/me").session((MockHttpSession) session))
                 .andExpect(status().isUnauthorized());
-	}
+    }
 
     @Test
     void shouldAcceptForgotPasswordWithoutRevealingAccountsAndSendOnlyKnownUserResetLink() throws Exception {
         String email = uniqueEmail();
-
-        mockMvc.perform(post("/auth/register")
-                        .with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(authJson(email, "secret-password")))
-                .andExpect(status().isCreated());
+        TestUsers.create(userRepository, passwordHasher, email, "secret-password");
 
         mockMvc.perform(post("/auth/forgot-password")
                         .with(csrf())
@@ -139,12 +196,7 @@ class AuthControllerTest {
     @Test
     void shouldResetPasswordOnceWithValidToken() throws Exception {
         String email = uniqueEmail();
-
-        mockMvc.perform(post("/auth/register")
-                        .with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(authJson(email, "secret-password")))
-                .andExpect(status().isCreated());
+        TestUsers.create(userRepository, passwordHasher, email, "secret-password");
 
         mockMvc.perform(post("/auth/forgot-password")
                         .with(csrf())
@@ -175,21 +227,9 @@ class AuthControllerTest {
     }
 
     @Test
-    void shouldRejectDuplicateEmailAndBadCredentials() throws Exception {
+    void shouldRejectBadCredentials() throws Exception {
         String email = uniqueEmail();
-
-        mockMvc.perform(post("/auth/register")
-                        .with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(authJson(email, "secret-password")))
-                .andExpect(status().isCreated());
-
-        mockMvc.perform(post("/auth/register")
-                        .with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(authJson(email, "other-password")))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.error").value("duplicate_email"));
+        TestUsers.create(userRepository, passwordHasher, email, "secret-password");
 
         mockMvc.perform(post("/auth/login")
                         .with(csrf())
