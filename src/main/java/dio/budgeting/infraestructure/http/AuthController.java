@@ -1,10 +1,11 @@
 package dio.budgeting.infraestructure.http;
 
-import dio.budgeting.application.auth.AuthService;
 import dio.budgeting.application.auth.AuthenticatedUser;
 import dio.budgeting.application.auth.DuplicateEmailException;
-import dio.budgeting.application.auth.PasswordResetService;
 import dio.budgeting.application.auth.PasswordResetTokenInvalidException;
+import dio.budgeting.application.port.in.AuthUseCase;
+import dio.budgeting.application.port.in.PasswordResetUseCase;
+import dio.budgeting.infraestructure.security.SpringSessionAuthenticator;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -25,25 +26,29 @@ import java.math.BigDecimal;
 @RestController
 @RequestMapping("/auth")
 public class AuthController {
-    private final AuthService authService;
-    private final PasswordResetService passwordResetService;
+    private final AuthUseCase authUseCase;
+    private final PasswordResetUseCase passwordResetUseCase;
+    private final SpringSessionAuthenticator sessionAuthenticator;
 
-    public AuthController(AuthService authService, PasswordResetService passwordResetService) {
-        this.authService = authService;
-        this.passwordResetService = passwordResetService;
+    public AuthController(AuthUseCase authUseCase,
+                          PasswordResetUseCase passwordResetUseCase,
+                          SpringSessionAuthenticator sessionAuthenticator) {
+        this.authUseCase = authUseCase;
+        this.passwordResetUseCase = passwordResetUseCase;
+        this.sessionAuthenticator = sessionAuthenticator;
     }
 
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
     public AuthenticatedUser register(@RequestBody AuthRequest request) {
-        return authService.register(request.email(), request.password());
+        return authUseCase.register(request.email(), request.password());
     }
 
     @PostMapping("/login")
     public AuthenticatedUser login(@RequestBody AuthRequest request,
                                    HttpServletRequest servletRequest,
                                    HttpServletResponse servletResponse) {
-        Authentication authentication = authService.authenticate(request.email(), request.password());
+        Authentication authentication = sessionAuthenticator.authenticate(request.email(), request.password());
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
@@ -51,7 +56,7 @@ public class AuthController {
         session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
         new HttpSessionSecurityContextRepository().saveContext(context, servletRequest, servletResponse);
         servletResponse.addHeader(HttpHeaders.SET_COOKIE, sessionCookie(session.getId(), servletRequest).toString());
-        return authService.currentUser(authentication.getName());
+        return authUseCase.currentUser(authentication.getName());
     }
 
     private static ResponseCookie sessionCookie(String sessionId, HttpServletRequest servletRequest) {
@@ -66,18 +71,18 @@ public class AuthController {
 
     @GetMapping("/me")
     public AuthenticatedUser me(Authentication authentication) {
-        return authService.currentUser(authentication.getName());
+        return authUseCase.currentUser(authentication.getName());
     }
 
     @GetMapping("/me/weekly-budget")
     public WeeklyBudget weeklyBudget(Authentication authentication) {
-        return new WeeklyBudget(authService.currentWeeklyBudget(authentication.getName()));
+        return new WeeklyBudget(authUseCase.currentWeeklyBudget(authentication.getName()));
     }
 
     @PutMapping("/me/weekly-budget")
     public WeeklyBudget updateWeeklyBudget(Authentication authentication,
                                            @Valid @RequestBody WeeklyBudgetRequest request) {
-        return new WeeklyBudget(authService.updateWeeklyBudget(authentication.getName(), request.amount()));
+        return new WeeklyBudget(authUseCase.updateWeeklyBudget(authentication.getName(), request.amount()));
     }
 
     @PostMapping("/logout")
@@ -93,13 +98,13 @@ public class AuthController {
     @PostMapping("/forgot-password")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public void forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
-        passwordResetService.requestReset(request.email());
+        passwordResetUseCase.requestReset(request.email());
     }
 
     @PostMapping("/reset-password")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
-        passwordResetService.resetPassword(request.token(), request.newPassword());
+        passwordResetUseCase.resetPassword(request.token(), request.newPassword());
     }
 
     @ExceptionHandler(DuplicateEmailException.class)

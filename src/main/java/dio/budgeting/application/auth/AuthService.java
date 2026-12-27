@@ -1,62 +1,58 @@
 package dio.budgeting.application.auth;
 
+import dio.budgeting.application.port.in.AuthUseCase;
+import dio.budgeting.application.port.out.PasswordHasher;
+import dio.budgeting.application.port.out.TransactionRunner;
 import dio.budgeting.domain.user.User;
 import dio.budgeting.domain.user.UserRepository;
 import dio.budgeting.domain.user.UserRole;
-import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 
-@Service
-public class AuthService {
+public class AuthService implements AuthUseCase {
     private final UserRepository userRepository;
-    private final PasswordEncoder passwordEncoder;
-    private final AuthenticationManager authenticationManager;
+    private final PasswordHasher passwordHasher;
+    private final TransactionRunner transactionRunner;
 
     public AuthService(UserRepository userRepository,
-                       PasswordEncoder passwordEncoder,
-                       AuthenticationManager authenticationManager) {
+                       PasswordHasher passwordHasher,
+                       TransactionRunner transactionRunner) {
         this.userRepository = userRepository;
-        this.passwordEncoder = passwordEncoder;
-        this.authenticationManager = authenticationManager;
+        this.passwordHasher = passwordHasher;
+        this.transactionRunner = transactionRunner;
     }
 
-    @Transactional
+    @Override
     public AuthenticatedUser register(String email, String password) {
-        String normalizedEmail = normalize(email);
-        userRepository.findByEmail(normalizedEmail).ifPresent(user -> {
-            throw new DuplicateEmailException(normalizedEmail);
+        return transactionRunner.execute(() -> {
+            String normalizedEmail = normalize(email);
+            userRepository.findByEmail(normalizedEmail).ifPresent(user -> {
+                throw new DuplicateEmailException(normalizedEmail);
+            });
+
+            User saved = userRepository.save(new User(null, normalizedEmail, passwordHasher.encode(password), UserRole.USER, null));
+            return AuthenticatedUser.from(saved);
         });
-
-        User saved = userRepository.save(new User(null, normalizedEmail, passwordEncoder.encode(password), UserRole.USER, null));
-        return AuthenticatedUser.from(saved);
     }
 
-    public Authentication authenticate(String email, String password) {
-        return authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(normalize(email), password));
-    }
-
-    @Transactional(readOnly = true)
+    @Override
     public AuthenticatedUser currentUser(String email) {
-        return AuthenticatedUser.from(requireUser(email));
+        return transactionRunner.executeReadOnly(() -> AuthenticatedUser.from(requireUser(email)));
     }
 
-    @Transactional(readOnly = true)
+    @Override
     public BigDecimal currentWeeklyBudget(String email) {
-        return requireUser(email).weeklyBudgetAmount();
+        return transactionRunner.executeReadOnly(() -> requireUser(email).weeklyBudgetAmount());
     }
 
-    @Transactional
+    @Override
     public BigDecimal updateWeeklyBudget(String email, BigDecimal amount) {
-        User existing = requireUser(email);
-        User updated = new User(existing.id(), existing.email(), existing.password(), existing.role(), amount);
+        return transactionRunner.execute(() -> {
+            User existing = requireUser(email);
+            User updated = new User(existing.id(), existing.email(), existing.password(), existing.role(), amount);
 
-        return userRepository.save(updated).weeklyBudgetAmount();
+            return userRepository.save(updated).weeklyBudgetAmount();
+        });
     }
 
     private User requireUser(String email) {

@@ -3,7 +3,6 @@ package dio.budgeting.infraestructure.ai;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import dio.budgeting.application.TransactionService;
 import dio.budgeting.config.InterpretProperties;
 import dio.budgeting.domain.Category;
 import org.junit.jupiter.api.AfterEach;
@@ -42,7 +41,7 @@ class TransactionAssistantFacadeTest {
 
     private ListAppender<ILoggingEvent> logAppender;
 
-    private TransactionService transactionService;
+    private TransactionTools transactionTools;
     private TranscriptionModel transcriptionModel;
     private TextToSpeechModel textToSpeechModel;
     private ChatClient.Builder chatClientBuilder;
@@ -51,7 +50,7 @@ class TransactionAssistantFacadeTest {
 
     @BeforeEach
     void setUp() {
-        transactionService = mock(TransactionService.class);
+        transactionTools = mock(TransactionTools.class);
         transcriptionModel = mock(TranscriptionModel.class);
         textToSpeechModel = mock(TextToSpeechModel.class);
         chatClientBuilder = mock(ChatClient.Builder.class, Answers.RETURNS_SELF);
@@ -98,7 +97,7 @@ class TransactionAssistantFacadeTest {
         when(systemPrompt.getContentAsString(StandardCharsets.UTF_8)).thenReturn("system prompt from file");
 
         var constructor = TransactionAssistantFacade.class.getConstructor(
-                TransactionService.class,
+                TransactionTools.class,
                 TranscriptionModel.class,
                 ChatClient.Builder.class,
                 Resource.class,
@@ -124,7 +123,7 @@ class TransactionAssistantFacadeTest {
 
         newFacade(systemPrompt);
 
-        verify(chatClientBuilder).defaultTools(transactionService);
+        verify(chatClientBuilder).defaultTools(transactionTools);
     }
 
     @Test
@@ -341,7 +340,7 @@ class TransactionAssistantFacadeTest {
 
     private TransactionAssistantFacade newFacade(Resource systemPrompt, Resource interpretationPrompt) throws Exception {
         return new TransactionAssistantFacade(
-                transactionService,
+                transactionTools,
                 transcriptionModel,
                 chatClientBuilder,
                 systemPrompt,

@@ -2,7 +2,14 @@
 
 - Backend-only Spring Boot 4.0.6 + Spring AI + PostgreSQL project.
 - Java toolchain is **25** (`build.gradle`). Use the Gradle wrapper.
-- There is **no CI, lint, formatter, typecheck, or coverage task** configured. Do not invent them.
+- CI (`.github/workflows/backend-ci.yml`) runs `./gradlew test` on every push and pull request. There is no lint, formatter, typecheck, or coverage task. Do not invent them.
+- Pending work: `BACKLOG.md`.
+
+## Contract with the phone app
+
+- `docs/contract/` defines `/v1` and is shared with the app (`mvp-habitos`). Follow it; if it is wrong or incomplete, stop and ask the user. Never change it as part of another task.
+- `/auth`, `/transactions` and `/dashboard` serve the published web client. Do not change their behavior.
+- This repository is backend only. Do not write in the app's or the web client's repository.
 
 ## Run and verify
 
@@ -24,6 +31,7 @@
 
 ## Architecture map
 
+- Direction: hexagonal, by task B1 of `BACKLOG.md`. It replaces the layered decision in `docs/ARCHITECTURE_DECISION.md`. New code in `domain` and `application` does not import Spring.
 - `src/main/java/dio/budgeting/BudgetingApplication.java` is the Spring entrypoint.
 - Transaction logic lives under the layered slice `dio.budgeting.{domain,application,infraestructure,config}`.
 - AI orchestration lives in `dio.budgeting.infraestructure.ai`.

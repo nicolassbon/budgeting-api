@@ -1,14 +1,16 @@
 package dio.budgeting.application.auth;
 
+import dio.budgeting.application.port.in.PasswordResetUseCase;
+import dio.budgeting.application.port.out.PasswordHasher;
+import dio.budgeting.application.port.out.PasswordResetMailSender;
+import dio.budgeting.application.port.out.TransactionRunner;
 import dio.budgeting.domain.user.PasswordResetToken;
 import dio.budgeting.domain.user.PasswordResetTokenRepository;
 import dio.budgeting.domain.user.User;
 import dio.budgeting.domain.user.UserRepository;
-import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.util.UriComponentsBuilder;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
@@ -16,54 +18,60 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Base64;
 
-@Service
-public class PasswordResetService {
+public class PasswordResetService implements PasswordResetUseCase {
     private static final int TOKEN_BYTES = 32;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final UserRepository userRepository;
     private final PasswordResetTokenRepository tokenRepository;
     private final PasswordResetMailSender mailSender;
-    private final PasswordEncoder passwordEncoder;
-    private final PasswordResetProperties properties;
+    private final PasswordHasher passwordHasher;
+    private final PasswordResetSettings settings;
     private final Clock clock;
+    private final TransactionRunner transactionRunner;
 
     public PasswordResetService(UserRepository userRepository,
                                 PasswordResetTokenRepository tokenRepository,
                                 PasswordResetMailSender mailSender,
-                                PasswordEncoder passwordEncoder,
-                                PasswordResetProperties properties,
-                                Clock clock) {
+                                PasswordHasher passwordHasher,
+                                PasswordResetSettings settings,
+                                Clock clock,
+                                TransactionRunner transactionRunner) {
         this.userRepository = userRepository;
         this.tokenRepository = tokenRepository;
         this.mailSender = mailSender;
-        this.passwordEncoder = passwordEncoder;
-        this.properties = properties;
+        this.passwordHasher = passwordHasher;
+        this.settings = settings;
         this.clock = clock;
+        this.transactionRunner = transactionRunner;
     }
 
-    @Transactional
+    @Override
     public void requestReset(String email) {
-        String normalizedEmail = normalize(email);
-        userRepository.findByEmail(normalizedEmail).ifPresent(this::createAndSendResetLink);
+        transactionRunner.executeVoid(() -> {
+            String normalizedEmail = normalize(email);
+            userRepository.findByEmail(normalizedEmail).ifPresent(this::createAndSendResetLink);
+        });
     }
 
-    @Transactional
+    @Override
     public void resetPassword(String rawToken, String newPassword) {
-        if (rawToken == null || rawToken.isBlank()) {
-            throw new PasswordResetTokenInvalidException();
-        }
-        String tokenHash = hash(rawToken);
-        Instant now = clock.instant();
-        PasswordResetToken token = tokenRepository.findByTokenHash(tokenHash)
-                .filter(found -> found.isUsableAt(now))
-                .orElseThrow(PasswordResetTokenInvalidException::new);
-        User user = userRepository.findById(token.userId())
-                .orElseThrow(PasswordResetTokenInvalidException::new);
+        transactionRunner.executeVoid(() -> {
+            if (rawToken == null || rawToken.isBlank()) {
+                throw new PasswordResetTokenInvalidException();
+            }
+            String tokenHash = hash(rawToken);
+            Instant now = clock.instant();
+            PasswordResetToken token = tokenRepository.findByTokenHash(tokenHash)
+                    .filter(found -> found.isUsableAt(now))
+                    .orElseThrow(PasswordResetTokenInvalidException::new);
+            User user = userRepository.findById(token.userId())
+                    .orElseThrow(PasswordResetTokenInvalidException::new);
 
-        User updated = new User(user.id(), user.email(), passwordEncoder.encode(newPassword), user.role(), user.weeklyBudgetAmount());
-        userRepository.save(updated);
-        tokenRepository.save(token.markUsed(now));
+            User updated = new User(user.id(), user.email(), passwordHasher.encode(newPassword), user.role(), user.weeklyBudgetAmount());
+            userRepository.save(updated);
+            tokenRepository.save(token.markUsed(now));
+        });
     }
 
     private void createAndSendResetLink(User user) {
@@ -74,7 +82,7 @@ public class PasswordResetService {
                 null,
                 user.id(),
                 hash(rawToken),
-                now.plus(properties.tokenTtl()),
+                now.plus(settings.tokenTtl()),
                 null,
                 now
         ));
@@ -82,10 +90,13 @@ public class PasswordResetService {
     }
 
     private String resetLink(String rawToken) {
-        return UriComponentsBuilder.fromUriString(properties.resetBaseUrl())
-                .queryParam("token", rawToken)
-                .build()
-                .toUriString();
+        String baseUrl = settings.resetBaseUrl();
+        int fragmentIndex = baseUrl.indexOf('#');
+        String withoutFragment = fragmentIndex >= 0 ? baseUrl.substring(0, fragmentIndex) : baseUrl;
+        String fragment = fragmentIndex >= 0 ? baseUrl.substring(fragmentIndex) : "";
+        String separator = withoutFragment.contains("?") ? "&" : "?";
+        String encodedToken = URLEncoder.encode(rawToken, StandardCharsets.UTF_8);
+        return withoutFragment + separator + "token=" + encodedToken + fragment;
     }
 
     private static String generateToken() {
