@@ -68,7 +68,7 @@ public class PasswordResetService implements PasswordResetUseCase {
             User user = userRepository.findById(token.userId())
                     .orElseThrow(PasswordResetTokenInvalidException::new);
 
-            User updated = new User(user.id(), user.email(), passwordHasher.encode(newPassword), user.role(), user.weeklyBudgetAmount());
+            User updated = new User(user.id(), user.email(), passwordHasher.encode(newPassword), user.role(), user.weeklyBudgetAmount(), user.sub());
             userRepository.save(updated);
             tokenRepository.save(token.markUsed(now));
         });

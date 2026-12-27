@@ -8,11 +8,12 @@ The project is intentionally lean. It uses pragmatic layered architecture, Postg
 
 | Area | Endpoints | Purpose |
 |------|-----------|---------|
-| Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` | Email/password registration and session login. |
+| Auth | `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` (`POST /auth/register` returns `403`) | Session login and logout for existing accounts; registration is closed. |
 | Password reset | `POST /auth/forgot-password`, `POST /auth/reset-password` | Token-based reset link flow; email delivery uses Resend when configured. |
 | Budget | `GET /auth/me/weekly-budget`, `PUT /auth/me/weekly-budget` | Read/update the authenticated user's weekly budget. |
 | Transactions | `POST /transactions`, `PUT /transactions/{id}`, `GET /transactions`, `GET /transactions/{category}` | Manual expense creation/update plus owner-scoped history and category lookup. |
 | Dashboard | `GET /dashboard/spending` | Current-month spending summary. Accepts optional `Time-Zone` header. |
+| API v1 | `GET /v1/me`, `GET /v1/expenses`, `PUT /v1/expenses/{id}` | Stateless Supabase ES256 bearer-token API for the phone app (`docs/contract/openapi-v1.yaml`). |
 | AI text capture | `POST /transactions/interpret` | Converts a natural-language expense prompt into a draft response for user review. |
 | AI voice capture | `POST /transactions/ai` | Audio upload -> transcription -> LLM tool calling -> MP3 response. |
 | AI utilities | `POST /api/transcribe`, `POST /api/sinthesize`, `GET /api/chat-client`, `GET /api/chat-model` | Demo/utility endpoints for individual AI capabilities. `sinthesize` is intentionally spelled this way for compatibility. |
@@ -76,10 +77,10 @@ sequenceDiagram
     participant Mail as Resend mail adapter
     participant DB as PostgreSQL
 
-    User->>AuthController: register/login
-    AuthController->>AuthService: normalize email + hash/check password
-    AuthService->>DB: save or load user
-    AuthController-->>User: authenticated user + JSESSIONID on login
+    User->>AuthController: POST /auth/login
+    AuthController->>AuthService: load authenticated user
+    AuthService->>DB: load user
+    AuthController-->>User: authenticated user + JSESSIONID
 
     User->>AuthController: forgot password
     AuthController->>PasswordResetService: requestReset(email)
@@ -168,8 +169,14 @@ This is the demo voice flow. It intentionally combines transcription, LLM tool c
    |----------|---------|
    | `OPENAI_API_KEY` | Required for real AI flows and AI integration tests. |
    | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Optional local database overrides. Defaults match Compose. |
+   | `POSTGRES_HOST`, `POSTGRES_PORT` | PostgreSQL host and port (defaults: `localhost`, `5432`). |
+   | `POSTGRES_SSLMODE` | PostgreSQL JDBC SSL mode (`prefer` by default for local Docker; set `require` in production). |
+   | `SUPABASE_URL` | Supabase project base URL used to validate `/v1` ES256 bearer tokens (issuer `<SUPABASE_URL>/auth/v1`, JWKS `<SUPABASE_URL>/auth/v1/.well-known/jwks.json`). |
+   | `APP_ALLOWED_ORIGINS` | Comma-separated allowed CORS origins for `/v1/**` (empty by default, allowing none, without credentials). |
    | `RESEND_API_KEY`, `RESEND_SENDER` | Optional password reset email delivery. Missing API key skips sending and logs a warning. |
    | `PASSWORD_RESET_BASE_URL`, `PASSWORD_RESET_TOKEN_TTL` | Password reset link base URL and token lifetime. |
+
+   For Supabase in production, connect through the session pooler on port `5432` with `POSTGRES_USER=postgres.<project-ref>` and `POSTGRES_SSLMODE=require`, because the direct database host is IPv6-only.
 
 3. Run the full stack:
 

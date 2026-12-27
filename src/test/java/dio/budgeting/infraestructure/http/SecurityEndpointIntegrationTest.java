@@ -1,6 +1,9 @@
 package dio.budgeting.infraestructure.http;
 
 import dio.budgeting.BudgetingApplication;
+import dio.budgeting.TestUsers;
+import dio.budgeting.application.port.out.PasswordHasher;
+import dio.budgeting.domain.user.UserRepository;
 import dio.budgeting.infraestructure.ai.InterpretationResult;
 import dio.budgeting.infraestructure.ai.InterpretationStatus;
 import dio.budgeting.infraestructure.ai.TransactionAssistant;
@@ -73,6 +76,12 @@ class SecurityEndpointIntegrationTest {
 
     @Autowired
     private WebApplicationContext webApplicationContext;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private PasswordHasher passwordHasher;
 
     @MockitoBean(answers = Answers.RETURNS_DEEP_STUBS)
     private ChatClient chatClient;
@@ -518,12 +527,8 @@ class SecurityEndpointIntegrationTest {
                 .getSession(false);
     }
 
-    private void register(String email) throws Exception {
-        mockMvc.perform(post("/auth/register")
-                        .with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(authJson(email, "secret-password")))
-                .andExpect(status().isCreated());
+    private void register(String email) {
+        TestUsers.create(userRepository, passwordHasher, email, "secret-password");
     }
 
     private static MockMultipartFile audioFile() {

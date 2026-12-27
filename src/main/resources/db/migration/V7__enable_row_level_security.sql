@@ -1,0 +1,3 @@
+ALTER TABLE public.app_user ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.transaction_entity ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.password_reset_token ENABLE ROW LEVEL SECURITY;

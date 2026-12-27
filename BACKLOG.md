@@ -7,7 +7,7 @@ One task is one branch and one pull request, in this order.
 ## Now
 
 - **B1 Hexagonal.** `application/` stops depending on Spring: use cases are plain Java, with ports in and out, and adapters keep Spring, JPA and AI. No behavior or route changes. Done when the use cases are tested without Spring and the existing tests pass untouched, except for imports and wiring.
-- **B2 Accounts and expenses in `/v1`.** Bearer token, `GET /v1/me`, categories per person, expenses with UUID, currency, day and deletion. Done when two people load expenses and neither can read or change the other's. *Waits for the user to choose who issues the token.*
+- **B2 Accounts and expenses in `/v1` (done).** Supabase Auth issues ES256 bearer tokens (`https://qmyylabjjoygvtevrido.supabase.co`, validated via JWKS); `/v1` is stateless with explicit CORS origins and `application/problem+json` errors. First valid token auto-provisions the Budgeting account by `sub` with the 18 contract categories, rejects email collisions with another `sub` (`401`), and `/auth/register` is closed (`403`). RLS is enabled on all public tables and Postgres SSL is configurable via `POSTGRES_SSLMODE` (`require` in production). `GET /v1/me`, `GET /v1/expenses`, and `PUT /v1/expenses/{id}` implement the v1 contract and conflict/log rules; web `/transactions` and `/dashboard` stay on ARS non-deleted rows while preserving v1 fields.
 - **B3 Subscriptions.** Storage, `GET /v1/subscriptions` and `GET /v1/subscriptions/charges`. Done when every case in `docs/contract/charge-cases.json` passes.
 - **B4 `POST /v1/sync`.** Done when there is a test per numbered rule in `docs/contract/README.md`, including two simultaneous syncs of one person.
 
