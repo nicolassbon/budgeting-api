@@ -1,6 +1,5 @@
 package dio.budgeting.infraestructure.ai;
 
-import dio.budgeting.application.TransactionService;
 import dio.budgeting.config.InterpretProperties;
 import dio.budgeting.infraestructure.http.assistant.AssistantHttpResponses;
 import jakarta.annotation.PreDestroy;
@@ -48,7 +47,7 @@ public class TransactionAssistantFacade implements TransactionAssistant {
     private final Clock clock;
     private final ExecutorService interpretationExecutor;
 
-    public TransactionAssistantFacade(TransactionService transactionService,
+    public TransactionAssistantFacade(TransactionTools transactionTools,
                                       TranscriptionModel transcriptionModel,
                                       ChatClient.Builder chatClientBuilder,
                                       @Value("classpath:/prompts/system-message.st") Resource systemPrompt,
@@ -61,7 +60,7 @@ public class TransactionAssistantFacade implements TransactionAssistant {
                 .build();
         this.transactionChatClient = chatClientBuilder
                 .defaultSystem(systemPrompt.getContentAsString(StandardCharsets.UTF_8))
-                .defaultTools(transactionService)
+                .defaultTools(transactionTools)
                 .build();
         this.textToSpeechModel = textToSpeechModel;
         this.interpretProperties = interpretProperties;

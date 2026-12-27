@@ -4,22 +4,19 @@ import dio.budgeting.application.input.PersistTransactionInput;
 import dio.budgeting.application.input.TransactionHistoryFilters;
 import dio.budgeting.application.output.TransactionHistoryResponse;
 import dio.budgeting.application.output.TransactionOutput;
-import dio.budgeting.application.security.AuthenticatedUserProvider;
+import dio.budgeting.application.port.in.TransactionUseCase;
+import dio.budgeting.application.port.out.AuthenticatedUserProvider;
 import dio.budgeting.domain.Category;
 import dio.budgeting.domain.Transaction;
 import dio.budgeting.domain.TransactionHistoryEntry;
 import dio.budgeting.domain.TransactionHistoryCriteria;
 import dio.budgeting.domain.TransactionId;
 import dio.budgeting.domain.TransactionRepository;
-import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.ai.tool.annotation.ToolParam;
-import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.List;
 
-@Service
-public class TransactionService {
+public class TransactionService implements TransactionUseCase {
 
     private final TransactionRepository transactionRepository;
     private final AuthenticatedUserProvider authenticatedUserProvider;
@@ -30,7 +27,7 @@ public class TransactionService {
         this.authenticatedUserProvider = authenticatedUserProvider;
     }
 
-    @Tool(name = "persist-transaction", description = "Persiste una nueva transacción financiera")
+    @Override
     public TransactionOutput create(PersistTransactionInput input) {
         Long ownerId = authenticatedUserProvider.requireCurrentUserId();
         Instant occurredAt = input.occurredAt() != null ? input.occurredAt() : Instant.now();
@@ -40,6 +37,7 @@ public class TransactionService {
         return TransactionOutput.from(transaction);
     }
 
+    @Override
     public TransactionOutput update(Long transactionId, PersistTransactionInput input) {
         Long ownerId = authenticatedUserProvider.requireCurrentUserId();
         TransactionId id = new TransactionId(transactionId);
@@ -61,8 +59,8 @@ public class TransactionService {
         return TransactionOutput.from(updated);
     }
 
-    @Tool(name = "list-transactions-by-category", description = "Lista transacciones financieras por categoría")
-    public List<TransactionOutput> findAllByCategory(@ToolParam(description = "Categoría de una transacción") Category category) {
+    @Override
+    public List<TransactionOutput> findAllByCategory(Category category) {
         Long ownerId = authenticatedUserProvider.requireCurrentUserId();
         return transactionRepository.findAllByCategoryAndOwnerId(category, ownerId)
                 .stream()
@@ -70,6 +68,7 @@ public class TransactionService {
                 .toList();
     }
 
+    @Override
     public TransactionHistoryResponse findHistory(TransactionHistoryFilters filters) {
         Long ownerId = authenticatedUserProvider.requireCurrentUserId();
         var scopedCriteria = new TransactionHistoryCriteria(

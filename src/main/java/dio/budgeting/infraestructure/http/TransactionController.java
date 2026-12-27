@@ -1,8 +1,9 @@
 package dio.budgeting.infraestructure.http;
 
-import dio.budgeting.application.TransactionService;
+import dio.budgeting.application.TransactionNotFoundException;
 import dio.budgeting.application.input.TransactionHistoryFilters;
-import dio.budgeting.application.security.AuthenticatedUserProvider;
+import dio.budgeting.application.port.in.TransactionUseCase;
+import dio.budgeting.application.port.out.AuthenticatedUserProvider;
 import dio.budgeting.config.InterpretProperties;
 import dio.budgeting.domain.Category;
 import dio.budgeting.infraestructure.ai.AiInterpretRateLimiter;
@@ -25,6 +26,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -48,18 +50,18 @@ public class TransactionController {
 
     private static final Logger log = LoggerFactory.getLogger(TransactionController.class);
 
-    private final TransactionService transactionService;
+    private final TransactionUseCase transactionUseCase;
     private final TransactionAssistant transactionAssistant;
     private final AiInterpretRateLimiter aiInterpretRateLimiter;
     private final InterpretProperties interpretProperties;
     private final AuthenticatedUserProvider authenticatedUserProvider;
 
-    public TransactionController(TransactionService transactionService,
-                                  TransactionAssistant transactionAssistant,
-                                  AiInterpretRateLimiter aiInterpretRateLimiter,
-                                  InterpretProperties interpretProperties,
-                                  AuthenticatedUserProvider authenticatedUserProvider) {
-        this.transactionService = transactionService;
+    public TransactionController(TransactionUseCase transactionUseCase,
+                                 TransactionAssistant transactionAssistant,
+                                 AiInterpretRateLimiter aiInterpretRateLimiter,
+                                 InterpretProperties interpretProperties,
+                                 AuthenticatedUserProvider authenticatedUserProvider) {
+        this.transactionUseCase = transactionUseCase;
         this.transactionAssistant = transactionAssistant;
         this.aiInterpretRateLimiter = aiInterpretRateLimiter;
         this.interpretProperties = interpretProperties;
@@ -69,13 +71,13 @@ public class TransactionController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public TransactionResponse createTransaction(@RequestBody TransactionRequest request) {
-        var transaction = transactionService.create(request.toInput());
+        var transaction = transactionUseCase.create(request.toInput());
         return TransactionResponse.from(transaction);
     }
 
     @PutMapping("/{id}")
     public TransactionResponse updateTransaction(@PathVariable Long id, @RequestBody TransactionRequest request) {
-        var transaction = transactionService.update(id, request.toInput());
+        var transaction = transactionUseCase.update(id, request.toInput());
         return TransactionResponse.from(transaction);
     }
 
@@ -89,15 +91,20 @@ public class TransactionController {
                 Optional.ofNullable(to).map(localDate -> localDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant()),
                 Optional.ofNullable(category)
         );
-        return TransactionHistoryHttpResponse.from(transactionService.findHistory(filters));
+        return TransactionHistoryHttpResponse.from(transactionUseCase.findHistory(filters));
     }
 
     @GetMapping("/{category}")
     public List<TransactionResponse> findAllTransactionsByCategory(@PathVariable Category category) {
-        return transactionService.findAllByCategory(category)
+        return transactionUseCase.findAllByCategory(category)
                 .stream()
                 .map(TransactionResponse::from)
                 .toList();
+    }
+
+    @ExceptionHandler(TransactionNotFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    void handleTransactionNotFound() {
     }
 
     @PostMapping(value = "/ai", consumes = MediaType.MULTIPART_FORM_DATA_VALUE, produces = "audio/mp3")

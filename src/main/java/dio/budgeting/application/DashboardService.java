@@ -2,9 +2,9 @@ package dio.budgeting.application;
 
 import dio.budgeting.application.output.DashboardSummaryResponse;
 import dio.budgeting.application.output.PeriodResponse;
-import dio.budgeting.application.security.AuthenticatedUserProvider;
+import dio.budgeting.application.port.in.DashboardUseCase;
+import dio.budgeting.application.port.out.AuthenticatedUserProvider;
 import dio.budgeting.domain.TransactionRepository;
-import org.springframework.stereotype.Service;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -12,8 +12,7 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneId;
 
-@Service
-public class DashboardService {
+public class DashboardService implements DashboardUseCase {
 
     private final TransactionRepository transactionRepository;
     private final AuthenticatedUserProvider authenticatedUserProvider;
@@ -27,6 +26,7 @@ public class DashboardService {
         this.clock = clock;
     }
 
+    @Override
     public DashboardSummaryResponse currentMonthSummary(String timeZoneHeader) {
         ZoneId zoneId;
         try {

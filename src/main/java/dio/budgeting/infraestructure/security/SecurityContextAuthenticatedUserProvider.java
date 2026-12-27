@@ -1,6 +1,6 @@
 package dio.budgeting.infraestructure.security;
 
-import dio.budgeting.application.security.AuthenticatedUserProvider;
+import dio.budgeting.application.port.out.AuthenticatedUserProvider;
 import dio.budgeting.domain.user.UserRepository;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;

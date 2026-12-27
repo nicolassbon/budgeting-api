@@ -15,7 +15,7 @@ import dio.budgeting.application.input.PersistTransactionInput;
 import dio.budgeting.application.input.TransactionHistoryFilters;
 import dio.budgeting.application.output.TransactionHistoryResponse;
 import dio.budgeting.application.output.TransactionOutput;
-import dio.budgeting.application.security.AuthenticatedUserProvider;
+import dio.budgeting.application.port.out.AuthenticatedUserProvider;
 import dio.budgeting.domain.Category;
 import dio.budgeting.domain.DashboardAggregate;
 import dio.budgeting.domain.Transaction;

@@ -3,6 +3,7 @@ package dio.budgeting.application;
 import dio.budgeting.application.input.PersistTransactionInput;
 import dio.budgeting.application.output.TransactionOutput;
 import dio.budgeting.domain.Category;
+import dio.budgeting.infraestructure.ai.TransactionTools;
 import dio.budgeting.infraestructure.http.response.TransactionResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.tool.annotation.Tool;
@@ -23,8 +24,8 @@ class TransactionToolContractTest {
 
     @Test
     void shouldKeepTransactionToolMetadataStable() throws NoSuchMethodException {
-        var createTool = TransactionService.class.getMethod("create", PersistTransactionInput.class).getAnnotation(Tool.class);
-        var listTool = TransactionService.class.getMethod("findAllByCategory", Category.class).getAnnotation(Tool.class);
+        var createTool = TransactionTools.class.getMethod("create", TransactionTools.PersistTransactionToolInput.class).getAnnotation(Tool.class);
+        var listTool = TransactionTools.class.getMethod("findAllByCategory", Category.class).getAnnotation(Tool.class);
 
         assertThat(createTool).isNotNull();
         assertThat(createTool.name()).isEqualTo("persist-transaction");
@@ -37,7 +38,7 @@ class TransactionToolContractTest {
 
     @Test
     void shouldKeepPersistTransactionInputToolParametersStable() throws NoSuchMethodException {
-        var constructor = PersistTransactionInput.class.getDeclaredConstructor(String.class, long.class, Category.class, Instant.class);
+        var constructor = TransactionTools.PersistTransactionToolInput.class.getDeclaredConstructor(String.class, long.class, Category.class, Instant.class);
         var paramsByName = Arrays.stream(constructor.getParameters())
                 .collect(Collectors.toMap(Parameter::getName, Function.identity()));
 
