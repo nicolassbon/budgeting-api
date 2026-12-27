@@ -64,7 +64,9 @@ public class V1ExpenseService implements V1ExpenseUseCase {
         return transactionRunner.execute(() -> {
             userRepository.lockById(ownerId);
 
-            long clampedUpdatedAt = Math.min(incoming.updatedAt(), clock.millis());
+            long nowMillis = clock.millis();
+            boolean clamped = incoming.updatedAt() > nowMillis;
+            long clampedUpdatedAt = clamped ? nowMillis : incoming.updatedAt();
             V1Expense candidate = new V1Expense(
                     incoming.id(),
                     incoming.description(),
@@ -97,7 +99,7 @@ public class V1ExpenseService implements V1ExpenseUseCase {
             }
 
             Transaction stored = existingOpt.get();
-            if (isIdentical(stored, candidate)) {
+            if (isIdentical(stored, candidate, incoming.updatedAt(), clamped)) {
                 return toV1Expense(stored);
             }
 
@@ -140,14 +142,16 @@ public class V1ExpenseService implements V1ExpenseUseCase {
         return incoming.updatedAt() > stored.getUpdatedAt();
     }
 
-    private static boolean isIdentical(Transaction stored, V1Expense incoming) {
-        return Objects.equals(stored.getDescription(), incoming.description())
-                && stored.getAmountCents() == incoming.amountCents()
-                && stored.getCurrency() == incoming.currency()
-                && Objects.equals(stored.getCategoryId(), incoming.categoryId())
-                && Objects.equals(stored.getDay(), incoming.day())
-                && stored.isDeleted() == incoming.deleted()
-                && stored.getUpdatedAt() == incoming.updatedAt();
+    private static boolean isIdentical(Transaction stored, V1Expense candidate, long rawUpdatedAt, boolean clamped) {
+        boolean sameUpdatedAt = stored.getUpdatedAt() == candidate.updatedAt()
+                || (clamped && rawUpdatedAt >= stored.getUpdatedAt());
+        return sameUpdatedAt
+                && Objects.equals(sanitizeDescription(stored.getDescription()), candidate.description())
+                && stored.getAmountCents() == candidate.amountCents()
+                && stored.getCurrency() == candidate.currency()
+                && Objects.equals(stored.getCategoryId(), candidate.categoryId())
+                && Objects.equals(stored.getDay(), candidate.day())
+                && stored.isDeleted() == candidate.deleted();
     }
 
     private void logChange(Long ownerId, String outcome, Transaction stored) {

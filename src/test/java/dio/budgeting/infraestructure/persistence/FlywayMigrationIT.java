@@ -19,6 +19,8 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -283,6 +285,8 @@ class FlywayMigrationIT {
         long midnightDiffId;
         long cuidadoPersonalId;
         long nullCategoryId;
+        long futureDatedId;
+        long beforeMigrationMs;
         try (Connection connection = openOwnerConnection(databaseName);
              Statement statement = connection.createStatement()) {
             statement.execute("""
@@ -316,6 +320,19 @@ class FlywayMigrationIT {
                 rs.next();
                 nullCategoryId = rs.getLong(1);
             }
+            try (ResultSet rs = statement.executeQuery("""
+                    INSERT INTO transaction_entity (description, amount, category, owner_id, occurred_at)
+                    SELECT 'Future flight', 95000, 'TRANSPORTE', id, TIMESTAMPTZ '2099-05-10 15:00:00+00'
+                    FROM app_user WHERE email = 'legacy@example.com'
+                    RETURNING id
+                    """)) {
+                rs.next();
+                futureDatedId = rs.getLong(1);
+            }
+            try (ResultSet rs = statement.executeQuery("SELECT FLOOR(EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) * 1000)::bigint")) {
+                rs.next();
+                beforeMigrationMs = rs.getLong(1);
+            }
         }
 
         try (ConfigurableApplicationContext context = startBudgetingApplication(databaseName)) {
@@ -324,44 +341,62 @@ class FlywayMigrationIT {
 
         assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
 
+        long afterMigrationMs;
         try (Connection connection = openOwnerConnection(databaseName);
-             Statement statement = connection.createStatement();
-             ResultSet rs = statement.executeQuery("""
-                     SELECT id, external_id, currency, category_id, day, deleted, updated_at
+             Statement statement = connection.createStatement()) {
+            try (ResultSet rs = statement.executeQuery("SELECT FLOOR(EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) * 1000)::bigint")) {
+                rs.next();
+                afterMigrationMs = rs.getLong(1);
+            }
+            try (ResultSet rs = statement.executeQuery("""
+                     SELECT id, external_id, currency, category_id, day, deleted, updated_at, occurred_at
                      FROM public.transaction_entity
                      ORDER BY id
                      """)) {
-            assertThat(rs.next()).isTrue();
-            assertThat(rs.getLong("id")).isEqualTo(midnightDiffId);
-            UUID firstUuid = rs.getObject("external_id", UUID.class);
-            assertThat(firstUuid).isNotNull();
-            assertThat(rs.getString("currency")).isEqualTo("ARS");
-            assertThat(rs.getString("category_id")).isEqualTo("comida");
-            assertThat(rs.getString("day")).isEqualTo("2026-03-14");
-            assertThat(rs.getBoolean("deleted")).isFalse();
-            assertThat(rs.getLong("updated_at")).isGreaterThan(0L);
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getLong("id")).isEqualTo(midnightDiffId);
+                UUID firstUuid = rs.getObject("external_id", UUID.class);
+                assertThat(firstUuid).isNotNull();
+                assertThat(rs.getString("currency")).isEqualTo("ARS");
+                assertThat(rs.getString("category_id")).isEqualTo("comida");
+                assertThat(rs.getString("day")).isEqualTo("2026-03-14");
+                assertThat(rs.getBoolean("deleted")).isFalse();
+                assertThat(rs.getLong("updated_at")).isGreaterThan(0L);
 
-            assertThat(rs.next()).isTrue();
-            assertThat(rs.getLong("id")).isEqualTo(cuidadoPersonalId);
-            UUID secondUuid = rs.getObject("external_id", UUID.class);
-            assertThat(secondUuid).isNotNull().isNotEqualTo(firstUuid);
-            assertThat(rs.getString("currency")).isEqualTo("ARS");
-            assertThat(rs.getString("category_id")).isEqualTo("cuidado-personal");
-            assertThat(rs.getString("day")).isEqualTo("2026-03-15");
-            assertThat(rs.getBoolean("deleted")).isFalse();
-            assertThat(rs.getLong("updated_at")).isGreaterThan(0L);
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getLong("id")).isEqualTo(cuidadoPersonalId);
+                UUID secondUuid = rs.getObject("external_id", UUID.class);
+                assertThat(secondUuid).isNotNull().isNotEqualTo(firstUuid);
+                assertThat(rs.getString("currency")).isEqualTo("ARS");
+                assertThat(rs.getString("category_id")).isEqualTo("cuidado-personal");
+                assertThat(rs.getString("day")).isEqualTo("2026-03-15");
+                assertThat(rs.getBoolean("deleted")).isFalse();
+                assertThat(rs.getLong("updated_at")).isGreaterThan(0L);
 
-            assertThat(rs.next()).isTrue();
-            assertThat(rs.getLong("id")).isEqualTo(nullCategoryId);
-            UUID thirdUuid = rs.getObject("external_id", UUID.class);
-            assertThat(thirdUuid).isNotNull().isNotEqualTo(firstUuid).isNotEqualTo(secondUuid);
-            assertThat(rs.getString("currency")).isEqualTo("ARS");
-            assertThat(rs.getString("category_id")).isEqualTo("otros");
-            assertThat(rs.getString("day")).isEqualTo("2026-03-15");
-            assertThat(rs.getBoolean("deleted")).isFalse();
-            assertThat(rs.getLong("updated_at")).isGreaterThan(0L);
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getLong("id")).isEqualTo(nullCategoryId);
+                UUID thirdUuid = rs.getObject("external_id", UUID.class);
+                assertThat(thirdUuid).isNotNull().isNotEqualTo(firstUuid).isNotEqualTo(secondUuid);
+                assertThat(rs.getString("currency")).isEqualTo("ARS");
+                assertThat(rs.getString("category_id")).isEqualTo("otros");
+                assertThat(rs.getString("day")).isEqualTo("2026-03-15");
+                assertThat(rs.getBoolean("deleted")).isFalse();
+                assertThat(rs.getLong("updated_at")).isGreaterThan(0L);
 
-            assertThat(rs.next()).isFalse();
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getLong("id")).isEqualTo(futureDatedId);
+                UUID fourthUuid = rs.getObject("external_id", UUID.class);
+                assertThat(fourthUuid).isNotNull().isNotEqualTo(firstUuid).isNotEqualTo(secondUuid).isNotEqualTo(thirdUuid);
+                assertThat(rs.getString("currency")).isEqualTo("ARS");
+                assertThat(rs.getString("category_id")).isEqualTo("transporte");
+                assertThat(rs.getString("day")).isEqualTo("2099-05-10");
+                assertThat(rs.getObject("occurred_at", Timestamp.class).toInstant())
+                        .isEqualTo(Instant.parse("2099-05-10T15:00:00Z"));
+                assertThat(rs.getBoolean("deleted")).isFalse();
+                assertThat(rs.getLong("updated_at")).isBetween(beforeMigrationMs, afterMigrationMs);
+
+                assertThat(rs.next()).isFalse();
+            }
         }
     }
 

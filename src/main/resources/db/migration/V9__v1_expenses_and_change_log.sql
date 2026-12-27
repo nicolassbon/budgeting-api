@@ -30,7 +30,7 @@ SET external_id = gen_random_uuid(),
         ELSE 'otros'
     END,
     day = (occurred_at AT TIME ZONE 'America/Argentina/Buenos_Aires')::date,
-    updated_at = GREATEST(0, FLOOR(EXTRACT(EPOCH FROM occurred_at) * 1000)::bigint);
+    updated_at = GREATEST(0, FLOOR(EXTRACT(EPOCH FROM LEAST(occurred_at, CURRENT_TIMESTAMP)) * 1000)::bigint);
 
 ALTER TABLE public.transaction_entity
     ALTER COLUMN external_id SET NOT NULL,

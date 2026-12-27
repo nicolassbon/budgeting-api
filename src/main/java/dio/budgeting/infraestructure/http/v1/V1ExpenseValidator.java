@@ -140,7 +140,7 @@ public final class V1ExpenseValidator {
         }
         try {
             LocalDate parsed = LocalDate.parse(raw);
-            if (!parsed.toString().equals(raw)) {
+            if (parsed.getYear() < 1 || !parsed.toString().equals(raw)) {
                 throw new V1ValidationException("Invalid field: " + field);
             }
             return parsed;

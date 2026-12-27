@@ -186,6 +186,8 @@ class V1ExpensesIT {
         assertBadRequest(get("/v1/expenses").param("from", "2026-03-01"), token, "to", null);
         assertBadRequest(get("/v1/expenses").param("from", "2026-02-30").param("to", "2026-03-31"), token, "from", "2026-02-30");
         assertBadRequest(get("/v1/expenses").param("from", "2026-03-01").param("to", "2026-02-29"), token, "to", "2026-02-29");
+        assertBadRequest(get("/v1/expenses").param("from", "0000-01-01").param("to", "2026-03-31"), token, "from", "0000-01-01");
+        assertBadRequest(get("/v1/expenses").param("from", "2026-03-01").param("to", "0000-01-01"), token, "to", "0000-01-01");
         assertBadRequest(get("/v1/expenses").param("from", "2026-03-01").param("to", "2026-03-31").param("categoryId", "BAD_CAT"), token, "categoryId", "BAD_CAT");
         assertBadRequest(get("/v1/expenses").param("from", "2026-03-01").param("to", "2026-03-31").param("categoryId", "cat\u0000x"), token, "categoryId", "cat\u0000x");
 
@@ -250,6 +252,9 @@ class V1ExpensesIT {
         assertBadRequest(put("/v1/expenses/{id}", validId)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(expenseJson(validId.toString(), "Bad day", 100, "ARS", "comida", "2026-02-30", false, now)), token, "day", "2026-02-30");
+        assertBadRequest(put("/v1/expenses/{id}", validId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(expenseJson(validId.toString(), "Year zero", 100, "ARS", "comida", "0000-01-01", false, now)), token, "day", "0000-01-01");
 
         // NUL character in text
         assertBadRequest(put("/v1/expenses/{id}", validId)

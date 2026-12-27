@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -74,6 +76,116 @@ class V1ExpenseServiceTest {
         assertThat(deleted.deleted()).isTrue();
         assertThat(logRepo.entries).hasSize(2);
         assertThat(logRepo.entries.get(1).outcome()).isEqualTo("replaced");
+    }
+
+    @Test
+    void shouldTreatRepeatedClampedFuturePutAsIdenticalWhenClockAdvances() {
+        var txRepo = new InMemoryTransactionRepository();
+        var logRepo = new InMemoryChangeLogRepository();
+        var userRepo = new LockingUserRepository();
+        var clock = new MutableClock(FIXED_NOW);
+        var service = new V1ExpenseService(txRepo, logRepo, userRepo, new DirectTransactionRunner(), clock);
+
+        UUID id = UUID.randomUUID();
+        long futureUpdatedAt = FIXED_NOW.plusSeconds(600).toEpochMilli();
+        V1Expense originalRequest = new V1Expense(
+                id, "Coffee", 1500L, Currency.ARS, "comida", LocalDate.of(2026, 3, 20), false, futureUpdatedAt
+        );
+
+        V1Expense first = service.put(1L, originalRequest);
+        assertThat(first.updatedAt()).isEqualTo(FIXED_NOW.toEpochMilli());
+        assertThat(logRepo.entries).isEmpty();
+
+        // Advance server clock while phone updatedAt is still in the future
+        Instant t2 = FIXED_NOW.plusSeconds(5);
+        clock.set(t2);
+
+        // Resend identical body -> changes nothing, logs nothing, returns stored record
+        V1Expense repeated = service.put(1L, originalRequest);
+        assertThat(repeated).isEqualTo(first);
+        assertThat(txRepo.findByOwnerIdAndExternalId(1L, id).orElseThrow().getUpdatedAt())
+                .isEqualTo(FIXED_NOW.toEpochMilli());
+        assertThat(logRepo.entries).isEmpty();
+
+        // Different content with future updatedAt still follows 5, 4, 3, 6
+        Instant t3 = FIXED_NOW.plusSeconds(10);
+        clock.set(t3);
+        V1Expense changed = service.put(1L, new V1Expense(
+                id, "Coffee & cake", 2500L, Currency.ARS, "comida", LocalDate.of(2026, 3, 20), false, futureUpdatedAt
+        ));
+        assertThat(changed.description()).isEqualTo("Coffee & cake");
+        assertThat(changed.updatedAt()).isEqualTo(t3.toEpochMilli());
+        assertThat(logRepo.entries).hasSize(1);
+        assertThat(logRepo.entries.getFirst().outcome()).isEqualTo("replaced");
+        assertThat(logRepo.entries.getFirst().description()).isEqualTo("Coffee");
+    }
+
+    @Test
+    void shouldTreatEchoedSanitizedWebDescriptionsAsIdenticalWithoutLogging() {
+        var txRepo = new InMemoryTransactionRepository();
+        var logRepo = new InMemoryChangeLogRepository();
+        var userRepo = new LockingUserRepository();
+        var clock = Clock.fixed(FIXED_NOW, ZoneOffset.UTC);
+        var service = new V1ExpenseService(txRepo, logRepo, userRepo, new DirectTransactionRunner(), clock);
+
+        UUID nullDescId = UUID.randomUUID();
+        UUID emptyDescId = UUID.randomUUID();
+        UUID longDescId = UUID.randomUUID();
+        String long230 = "a".repeat(230);
+        LocalDate day = LocalDate.of(2026, 3, 20);
+
+        txRepo.save(new Transaction(
+                new TransactionId(), null, 1000L, Category.COMIDA, 1L, FIXED_NOW,
+                nullDescId, Currency.ARS, "comida", day, false, 100L
+        ));
+        txRepo.save(new Transaction(
+                new TransactionId(), "", 2000L, Category.COMIDA, 1L, FIXED_NOW,
+                emptyDescId, Currency.ARS, "comida", day, false, 100L
+        ));
+        txRepo.save(new Transaction(
+                new TransactionId(), long230, 3000L, Category.COMIDA, 1L, FIXED_NOW,
+                longDescId, Currency.ARS, "comida", day, false, 100L
+        ));
+
+        List<V1Expense> listed = service.list(1L, day, day, Optional.empty());
+        assertThat(listed).hasSize(3);
+
+        for (V1Expense fromGet : listed) {
+            V1Expense echoed = service.put(1L, fromGet);
+            assertThat(echoed).isEqualTo(fromGet);
+        }
+
+        assertThat(logRepo.entries).isEmpty();
+        assertThat(txRepo.findByOwnerIdAndExternalId(1L, nullDescId).orElseThrow().getDescription()).isNull();
+        assertThat(txRepo.findByOwnerIdAndExternalId(1L, emptyDescId).orElseThrow().getDescription()).isEmpty();
+        assertThat(txRepo.findByOwnerIdAndExternalId(1L, longDescId).orElseThrow().getDescription()).isEqualTo(long230);
+    }
+
+    private static final class MutableClock extends Clock {
+        private final AtomicReference<Instant> current;
+
+        private MutableClock(Instant initial) {
+            this.current = new AtomicReference<>(initial);
+        }
+
+        void set(Instant instant) {
+            current.set(instant);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return current.get();
+        }
     }
 
     private static final class DirectTransactionRunner implements TransactionRunner {
