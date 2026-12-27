@@ -103,6 +103,31 @@ class PasswordResetServiceTest {
     }
 
     @Test
+    void shouldPlaceTokenBeforeFragmentWhenBaseUrlHasOne() {
+        var userRepository = new InMemoryUserRepository(
+                new User(10L, "user@example.com", "old-hash", UserRole.USER, null)
+        );
+        var mailSender = new CapturingMailSender();
+        var service = new PasswordResetService(
+                userRepository,
+                new InMemoryTokenRepository(),
+                mailSender,
+                FAKE_HASHER,
+                new PasswordResetSettings("https://app.example.com/reset#form", Duration.ofMinutes(15)),
+                FIXED_CLOCK,
+                DIRECT_RUNNER
+        );
+
+        service.requestReset("user@example.com");
+
+        assertThat(mailSender.sentEmails).hasSize(1);
+        URI link = URI.create(mailSender.sentEmails.getFirst().resetLink());
+        assertThat(link.getPath()).isEqualTo("/reset");
+        assertThat(link.getQuery()).matches("token=[A-Za-z0-9_-]+");
+        assertThat(link.getFragment()).isEqualTo("form");
+    }
+
+    @Test
     void shouldDoNothingWhenRequestingResetForUnknownOrBlankEmail() {
         var userRepository = new InMemoryUserRepository();
         var tokenRepository = new InMemoryTokenRepository();
