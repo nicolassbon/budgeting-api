@@ -43,14 +43,20 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
         assertThat(readColumns(databaseName)).containsExactly(
                 new ColumnState("id", "bigint", "NO", "YES"),
                 new ColumnState("description", "character varying", "YES", "NO"),
                 new ColumnState("amount", "bigint", "NO", "NO"),
                 new ColumnState("category", "character varying", "YES", "NO"),
                 new ColumnState("owner_id", "bigint", "YES", "NO"),
-                new ColumnState("occurred_at", "timestamp with time zone", "NO", "NO")
+                new ColumnState("occurred_at", "timestamp with time zone", "NO", "NO"),
+                new ColumnState("external_id", "uuid", "NO", "NO"),
+                new ColumnState("currency", "character varying", "NO", "NO"),
+                new ColumnState("category_id", "character varying", "NO", "NO"),
+                new ColumnState("day", "date", "NO", "NO"),
+                new ColumnState("deleted", "boolean", "NO", "NO"),
+                new ColumnState("updated_at", "bigint", "NO", "NO")
         );
         assertThat(readUserColumns(databaseName)).containsExactly(
                 new ColumnState("id", "bigint", "NO", "YES"),
@@ -75,6 +81,20 @@ class FlywayMigrationIT {
                 new ColumnState("deleted", "boolean", "NO", "NO"),
                 new ColumnState("updated_at", "bigint", "NO", "NO")
         );
+        assertThat(readColumns(databaseName, "expense_change_log")).containsExactly(
+                new ColumnState("id", "bigint", "NO", "YES"),
+                new ColumnState("owner_id", "bigint", "NO", "NO"),
+                new ColumnState("expense_id", "uuid", "NO", "NO"),
+                new ColumnState("outcome", "character varying", "NO", "NO"),
+                new ColumnState("description", "character varying", "YES", "NO"),
+                new ColumnState("amount", "bigint", "NO", "NO"),
+                new ColumnState("currency", "character varying", "NO", "NO"),
+                new ColumnState("category_id", "character varying", "NO", "NO"),
+                new ColumnState("day", "date", "NO", "NO"),
+                new ColumnState("deleted", "boolean", "NO", "NO"),
+                new ColumnState("updated_at", "bigint", "NO", "NO"),
+                new ColumnState("logged_at", "timestamp with time zone", "NO", "NO")
+        );
     }
 
     @Test
@@ -82,7 +102,7 @@ class FlywayMigrationIT {
         String databaseName = createDatabase();
 
         try (ConfigurableApplicationContext ignored = startBudgetingApplication(databaseName)) {
-            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
         }
 
         assertThatThrownBy(() -> startBudgetingApplication(
@@ -99,7 +119,7 @@ class FlywayMigrationIT {
         String databaseName = createDatabase();
 
         try (ConfigurableApplicationContext ignored = startBudgetingApplication(databaseName)) {
-            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
         }
 
         assertThatThrownBy(() -> startSchemaValidationApplication(databaseName))
@@ -117,10 +137,10 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
         List<TableRlsState> tables = readPublicTableRlsStates(databaseName);
         assertThat(tables).isNotEmpty();
-        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category");
+        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category", "expense_change_log");
         assertThat(tables).allSatisfy(table -> {
             assertThat(table.rlsEnabled())
                     .as("RLS enabled on public.%s", table.name())
@@ -154,10 +174,10 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
         List<TableRlsState> tables = readPublicTableRlsStates(databaseName);
         assertThat(tables).isNotEmpty();
-        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category");
+        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category", "expense_change_log");
         assertThat(tables).allSatisfy(table -> {
             assertThat(table.rlsEnabled())
                     .as("RLS enabled on public.%s", table.name())
@@ -234,6 +254,8 @@ class FlywayMigrationIT {
                 assertRlsDeniedInsert(restrictedConnection,
                         "INSERT INTO user_category (owner_id, id, name, deleted, updated_at) VALUES (1, 'custom', 'Custom', false, 0)");
                 assertRlsDeniedInsert(restrictedConnection,
+                        "INSERT INTO expense_change_log (owner_id, expense_id, outcome, description, amount, currency, category_id, day, deleted, updated_at) VALUES (1, gen_random_uuid(), 'discarded', 'Blocked', 100, 'ARS', 'otros', DATE '2026-03-15', false, 1)");
+                assertRlsDeniedInsert(restrictedConnection,
                         "INSERT INTO flyway_schema_history (installed_rank, version, description, type, script, installed_by, execution_time, success) VALUES (999, '999', 'blocked', 'SQL', 'V999__blocked.sql', 'rls', 1, true)");
             }
         } finally {
@@ -244,6 +266,102 @@ class FlywayMigrationIT {
                 statement.execute("REVOKE USAGE ON SCHEMA public FROM \"" + roleName + "\"");
                 statement.execute("DROP ROLE IF EXISTS \"" + roleName + "\"");
             }
+        }
+    }
+
+    @Test
+    void should_migrateFromV8WithExistingExpenses_andBackfillUuidBuenosAiresDayCurrencyAndCategory() throws SQLException {
+        String databaseName = createDatabase();
+
+        Flyway.configure()
+                .dataSource(databaseUrl(databaseName), POSTGRESQL.getUsername(), POSTGRESQL.getPassword())
+                .locations("classpath:db/migration")
+                .target("8")
+                .load()
+                .migrate();
+
+        long midnightDiffId;
+        long cuidadoPersonalId;
+        long nullCategoryId;
+        try (Connection connection = openOwnerConnection(databaseName);
+             Statement statement = connection.createStatement()) {
+            statement.execute("""
+                    INSERT INTO app_user (email, password, role)
+                    VALUES ('legacy@example.com', 'encoded-password', 'USER')
+                    """);
+            try (ResultSet rs = statement.executeQuery("""
+                    INSERT INTO transaction_entity (description, amount, category, owner_id, occurred_at)
+                    SELECT 'Late night pizza', 4500, 'COMIDA', id, TIMESTAMPTZ '2026-03-15 01:30:00+00'
+                    FROM app_user WHERE email = 'legacy@example.com'
+                    RETURNING id
+                    """)) {
+                rs.next();
+                midnightDiffId = rs.getLong(1);
+            }
+            try (ResultSet rs = statement.executeQuery("""
+                    INSERT INTO transaction_entity (description, amount, category, owner_id, occurred_at)
+                    SELECT 'Shampoo', 3200, 'CUIDADO_PERSONAL', id, TIMESTAMPTZ '2026-03-15 15:00:00+00'
+                    FROM app_user WHERE email = 'legacy@example.com'
+                    RETURNING id
+                    """)) {
+                rs.next();
+                cuidadoPersonalId = rs.getLong(1);
+            }
+            try (ResultSet rs = statement.executeQuery("""
+                    INSERT INTO transaction_entity (description, amount, category, owner_id, occurred_at)
+                    SELECT 'Uncategorized', 1000, NULL, id, TIMESTAMPTZ '2026-03-15 18:00:00+00'
+                    FROM app_user WHERE email = 'legacy@example.com'
+                    RETURNING id
+                    """)) {
+                rs.next();
+                nullCategoryId = rs.getLong(1);
+            }
+        }
+
+        try (ConfigurableApplicationContext context = startBudgetingApplication(databaseName)) {
+            assertThat(context.isActive()).isTrue();
+        }
+
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
+
+        try (Connection connection = openOwnerConnection(databaseName);
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery("""
+                     SELECT id, external_id, currency, category_id, day, deleted, updated_at
+                     FROM public.transaction_entity
+                     ORDER BY id
+                     """)) {
+            assertThat(rs.next()).isTrue();
+            assertThat(rs.getLong("id")).isEqualTo(midnightDiffId);
+            UUID firstUuid = rs.getObject("external_id", UUID.class);
+            assertThat(firstUuid).isNotNull();
+            assertThat(rs.getString("currency")).isEqualTo("ARS");
+            assertThat(rs.getString("category_id")).isEqualTo("comida");
+            assertThat(rs.getString("day")).isEqualTo("2026-03-14");
+            assertThat(rs.getBoolean("deleted")).isFalse();
+            assertThat(rs.getLong("updated_at")).isGreaterThan(0L);
+
+            assertThat(rs.next()).isTrue();
+            assertThat(rs.getLong("id")).isEqualTo(cuidadoPersonalId);
+            UUID secondUuid = rs.getObject("external_id", UUID.class);
+            assertThat(secondUuid).isNotNull().isNotEqualTo(firstUuid);
+            assertThat(rs.getString("currency")).isEqualTo("ARS");
+            assertThat(rs.getString("category_id")).isEqualTo("cuidado-personal");
+            assertThat(rs.getString("day")).isEqualTo("2026-03-15");
+            assertThat(rs.getBoolean("deleted")).isFalse();
+            assertThat(rs.getLong("updated_at")).isGreaterThan(0L);
+
+            assertThat(rs.next()).isTrue();
+            assertThat(rs.getLong("id")).isEqualTo(nullCategoryId);
+            UUID thirdUuid = rs.getObject("external_id", UUID.class);
+            assertThat(thirdUuid).isNotNull().isNotEqualTo(firstUuid).isNotEqualTo(secondUuid);
+            assertThat(rs.getString("currency")).isEqualTo("ARS");
+            assertThat(rs.getString("category_id")).isEqualTo("otros");
+            assertThat(rs.getString("day")).isEqualTo("2026-03-15");
+            assertThat(rs.getBoolean("deleted")).isFalse();
+            assertThat(rs.getLong("updated_at")).isGreaterThan(0L);
+
+            assertThat(rs.next()).isFalse();
         }
     }
 

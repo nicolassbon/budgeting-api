@@ -9,13 +9,16 @@ import dio.budgeting.application.port.in.DashboardUseCase;
 import dio.budgeting.application.port.in.PasswordResetUseCase;
 import dio.budgeting.application.port.in.TransactionUseCase;
 import dio.budgeting.application.port.in.V1AccountUseCase;
+import dio.budgeting.application.port.in.V1ExpenseUseCase;
 import dio.budgeting.application.port.out.AuthenticatedUserProvider;
 import dio.budgeting.application.port.out.PasswordHasher;
 import dio.budgeting.application.port.out.PasswordResetMailSender;
 import dio.budgeting.application.port.out.TransactionRunner;
 import dio.budgeting.application.v1.V1AccountService;
+import dio.budgeting.application.v1.V1ExpenseService;
 import dio.budgeting.domain.TransactionRepository;
 import dio.budgeting.domain.category.UserCategoryRepository;
+import dio.budgeting.domain.expense.ExpenseChangeLogRepository;
 import dio.budgeting.domain.user.PasswordResetTokenRepository;
 import dio.budgeting.domain.user.UserRepository;
 import org.springframework.context.annotation.Bean;
@@ -28,8 +31,17 @@ public class ApplicationConfig {
 
     @Bean
     TransactionUseCase transactionUseCase(TransactionRepository transactionRepository,
-                                          AuthenticatedUserProvider authenticatedUserProvider) {
-        return new TransactionService(transactionRepository, authenticatedUserProvider);
+                                          AuthenticatedUserProvider authenticatedUserProvider,
+                                          UserRepository userRepository,
+                                          TransactionRunner transactionRunner,
+                                          Clock clock) {
+        return new TransactionService(
+                transactionRepository,
+                authenticatedUserProvider,
+                userRepository,
+                transactionRunner,
+                clock
+        );
     }
 
     @Bean
@@ -70,5 +82,20 @@ public class ApplicationConfig {
                                       PasswordHasher passwordHasher,
                                       TransactionRunner transactionRunner) {
         return new V1AccountService(userRepository, userCategoryRepository, passwordHasher, transactionRunner);
+    }
+
+    @Bean
+    V1ExpenseUseCase v1ExpenseUseCase(TransactionRepository transactionRepository,
+                                      ExpenseChangeLogRepository expenseChangeLogRepository,
+                                      UserRepository userRepository,
+                                      TransactionRunner transactionRunner,
+                                      Clock clock) {
+        return new V1ExpenseService(
+                transactionRepository,
+                expenseChangeLogRepository,
+                userRepository,
+                transactionRunner,
+                clock
+        );
     }
 }

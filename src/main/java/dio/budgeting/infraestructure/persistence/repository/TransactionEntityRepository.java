@@ -9,24 +9,62 @@ import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 public interface TransactionEntityRepository extends CrudRepository<TransactionEntity, Long> {
 
-    Optional<TransactionEntity> findByIdAndOwnerId(Long id, Long ownerId);
+    @Query("""
+            SELECT t
+            FROM TransactionEntity t
+            WHERE t.id = :id
+              AND t.ownerId = :ownerId
+              AND t.deleted = false
+              AND t.currency = dio.budgeting.domain.Currency.ARS
+            """)
+    Optional<TransactionEntity> findWebByIdAndOwnerId(@Param("id") Long id, @Param("ownerId") Long ownerId);
 
-    List<TransactionEntity> findAllByCategoryAndOwnerId(Category category, Long ownerId);
-
-    List<TransactionEntity> findAllByOwnerIdOrderByOccurredAtDesc(Long ownerId);
-
-    List<TransactionEntity> findAllByOwnerIdAndCategoryOrderByOccurredAtDesc(Long ownerId,
-                                                                              Category category);
+    @Query("""
+            SELECT t
+            FROM TransactionEntity t
+            WHERE t.category = :category
+              AND t.ownerId = :ownerId
+              AND t.deleted = false
+              AND t.currency = dio.budgeting.domain.Currency.ARS
+            """)
+    List<TransactionEntity> findWebAllByCategoryAndOwnerId(@Param("category") Category category,
+                                                           @Param("ownerId") Long ownerId);
 
     @Query("""
             SELECT t
             FROM TransactionEntity t
             WHERE t.ownerId = :ownerId
+              AND t.deleted = false
+              AND t.currency = dio.budgeting.domain.Currency.ARS
+            ORDER BY t.occurredAt DESC
+            """)
+    List<TransactionEntity> findWebAllByOwnerIdOrderByOccurredAtDesc(@Param("ownerId") Long ownerId);
+
+    @Query("""
+            SELECT t
+            FROM TransactionEntity t
+            WHERE t.ownerId = :ownerId
+              AND t.category = :category
+              AND t.deleted = false
+              AND t.currency = dio.budgeting.domain.Currency.ARS
+            ORDER BY t.occurredAt DESC
+            """)
+    List<TransactionEntity> findWebAllByOwnerIdAndCategoryOrderByOccurredAtDesc(@Param("ownerId") Long ownerId,
+                                                                                @Param("category") Category category);
+
+    @Query("""
+            SELECT t
+            FROM TransactionEntity t
+            WHERE t.ownerId = :ownerId
+              AND t.deleted = false
+              AND t.currency = dio.budgeting.domain.Currency.ARS
               AND t.occurredAt >= :from
             ORDER BY t.occurredAt DESC
             """)
@@ -38,6 +76,8 @@ public interface TransactionEntityRepository extends CrudRepository<TransactionE
             FROM TransactionEntity t
             WHERE t.ownerId = :ownerId
               AND t.category = :category
+              AND t.deleted = false
+              AND t.currency = dio.budgeting.domain.Currency.ARS
               AND t.occurredAt >= :from
             ORDER BY t.occurredAt DESC
             """)
@@ -49,6 +89,8 @@ public interface TransactionEntityRepository extends CrudRepository<TransactionE
             SELECT t
             FROM TransactionEntity t
             WHERE t.ownerId = :ownerId
+              AND t.deleted = false
+              AND t.currency = dio.budgeting.domain.Currency.ARS
               AND t.occurredAt < :to
             ORDER BY t.occurredAt DESC
             """)
@@ -60,6 +102,8 @@ public interface TransactionEntityRepository extends CrudRepository<TransactionE
             FROM TransactionEntity t
             WHERE t.ownerId = :ownerId
               AND t.category = :category
+              AND t.deleted = false
+              AND t.currency = dio.budgeting.domain.Currency.ARS
               AND t.occurredAt < :to
             ORDER BY t.occurredAt DESC
             """)
@@ -71,6 +115,8 @@ public interface TransactionEntityRepository extends CrudRepository<TransactionE
             SELECT t
             FROM TransactionEntity t
             WHERE t.ownerId = :ownerId
+              AND t.deleted = false
+              AND t.currency = dio.budgeting.domain.Currency.ARS
               AND t.occurredAt >= :from
               AND t.occurredAt < :to
             ORDER BY t.occurredAt DESC
@@ -84,6 +130,8 @@ public interface TransactionEntityRepository extends CrudRepository<TransactionE
             FROM TransactionEntity t
             WHERE t.ownerId = :ownerId
               AND t.category = :category
+              AND t.deleted = false
+              AND t.currency = dio.budgeting.domain.Currency.ARS
               AND t.occurredAt >= :from
               AND t.occurredAt < :to
             ORDER BY t.occurredAt DESC
@@ -97,6 +145,8 @@ public interface TransactionEntityRepository extends CrudRepository<TransactionE
             SELECT COALESCE(SUM(t.amountCents), 0) AS totalAmount, COUNT(t) AS transactionCount
             FROM TransactionEntity t
             WHERE t.ownerId = :ownerId
+              AND t.deleted = false
+              AND t.currency = dio.budgeting.domain.Currency.ARS
               AND t.occurredAt >= :from
               AND t.occurredAt < :to
             """)
@@ -108,6 +158,8 @@ public interface TransactionEntityRepository extends CrudRepository<TransactionE
             SELECT t.category AS category, COALESCE(SUM(t.amountCents), 0) AS totalAmount, COUNT(t) AS transactionCount
             FROM TransactionEntity t
             WHERE t.ownerId = :ownerId
+              AND t.deleted = false
+              AND t.currency = dio.budgeting.domain.Currency.ARS
               AND t.occurredAt >= :from
               AND t.occurredAt < :to
             GROUP BY t.category
@@ -116,6 +168,36 @@ public interface TransactionEntityRepository extends CrudRepository<TransactionE
     List<CategoryAggregateProjection> aggregateCategoriesByOwnerAndPeriod(@Param("ownerId") Long ownerId,
                                                                           @Param("from") Instant from,
                                                                           @Param("to") Instant to);
+
+    Optional<TransactionEntity> findByOwnerIdAndExternalId(Long ownerId, UUID externalId);
+
+    @Query("""
+            SELECT t
+            FROM TransactionEntity t
+            WHERE t.ownerId = :ownerId
+              AND t.deleted = false
+              AND t.day >= :from
+              AND t.day <= :to
+            ORDER BY t.day DESC, t.updatedAt DESC, t.externalId DESC
+            """)
+    List<TransactionEntity> findV1Expenses(@Param("ownerId") Long ownerId,
+                                           @Param("from") LocalDate from,
+                                           @Param("to") LocalDate to);
+
+    @Query("""
+            SELECT t
+            FROM TransactionEntity t
+            WHERE t.ownerId = :ownerId
+              AND t.deleted = false
+              AND t.day >= :from
+              AND t.day <= :to
+              AND t.categoryId = :categoryId
+            ORDER BY t.day DESC, t.updatedAt DESC, t.externalId DESC
+            """)
+    List<TransactionEntity> findV1ExpensesByCategory(@Param("ownerId") Long ownerId,
+                                                     @Param("from") LocalDate from,
+                                                     @Param("to") LocalDate to,
+                                                     @Param("categoryId") String categoryId);
 
     default List<TransactionEntity> findHistory(TransactionHistoryCriteria criteria) {
         boolean hasFrom = criteria.from().isPresent();
@@ -161,13 +243,13 @@ public interface TransactionEntityRepository extends CrudRepository<TransactionE
         }
 
         if (hasCategory) {
-            return findAllByOwnerIdAndCategoryOrderByOccurredAtDesc(
+            return findWebAllByOwnerIdAndCategoryOrderByOccurredAtDesc(
                     criteria.ownerId(),
                     criteria.category().orElseThrow()
             );
         }
 
-        return findAllByOwnerIdOrderByOccurredAtDesc(criteria.ownerId());
+        return findWebAllByOwnerIdOrderByOccurredAtDesc(criteria.ownerId());
     }
 
     default DashboardAggregate aggregateByOwnerAndPeriod(Long ownerId, Instant from, Instant to) {

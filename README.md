@@ -13,6 +13,7 @@ The project is intentionally lean. It uses pragmatic layered architecture, Postg
 | Budget | `GET /auth/me/weekly-budget`, `PUT /auth/me/weekly-budget` | Read/update the authenticated user's weekly budget. |
 | Transactions | `POST /transactions`, `PUT /transactions/{id}`, `GET /transactions`, `GET /transactions/{category}` | Manual expense creation/update plus owner-scoped history and category lookup. |
 | Dashboard | `GET /dashboard/spending` | Current-month spending summary. Accepts optional `Time-Zone` header. |
+| API v1 | `GET /v1/me`, `GET /v1/expenses`, `PUT /v1/expenses/{id}` | Stateless Supabase ES256 bearer-token API for the phone app (`docs/contract/openapi-v1.yaml`). |
 | AI text capture | `POST /transactions/interpret` | Converts a natural-language expense prompt into a draft response for user review. |
 | AI voice capture | `POST /transactions/ai` | Audio upload -> transcription -> LLM tool calling -> MP3 response. |
 | AI utilities | `POST /api/transcribe`, `POST /api/sinthesize`, `GET /api/chat-client`, `GET /api/chat-model` | Demo/utility endpoints for individual AI capabilities. `sinthesize` is intentionally spelled this way for compatibility. |

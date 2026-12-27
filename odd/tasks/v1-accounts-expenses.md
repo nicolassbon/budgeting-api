@@ -93,7 +93,7 @@ User requirements are quoted. Lines marked (D) are technical decisions of the pa
 - [x] T1 Close register (S1) - worker, commit "feat: close registration"
 - [x] T2 RLS and SSL (S2, S3) - worker, commit "feat: enable RLS and mandatory Postgres SSL"
 - [x] T3 Token, accounts, categories, `GET /v1/me` (S4, S5, S6) - worker, commit "feat: add /v1 Supabase JWT auth, account provisioning, and categories"
-- [ ] T4 Expenses and backlog (S7, S8, S9, S10) - worker
+- [x] T4 Expenses and backlog (S7, S8, S9, S10) - worker, commit "feat: add /v1 expenses shared with the web"
 - [ ] T5 Independent verification, TLS probe of the real database, pull request - parent
 
 ## Log
@@ -107,3 +107,5 @@ User requirements are quoted. Lines marked (D) are technical decisions of the pa
 - 2026-12-27, T3: RED 14/14 in `FlywayMigrationIT` + `V1AuthAndAccountIT`, GREEN; full suite 161 tests, 0 failures, 5 skipped (OpenAI), 1m 7s. Spot check `V1AuthAndAccountIT` + `V1AccountServiceTest` passed (19 s).
 - 2026-12-27, T3 native review `review-a6ebd2144b39081b`: 3 defects (JWKS outage -> 401, concurrent first request -> 401, unsupported method -> 401) fixed in 3fe53a3 (also rejects a token without `exp`); 164 tests, 0 failures, 5 skipped (OpenAI); approved. Commits: T1 ea05cf7, T2 404c127, T3 20ee4f3 + 3fe53a3. Risk: item 2; T5 verifies S4-S5 again, correction included.
 - 2026-12-27, to do with T4 (advisory findings of that review): `JpaUserRepository.save` must translate only the unique violations on email and sub, and no log may carry the email or sub of a unique violation (S5).
+- 2026-12-27, independent verification of the T3 correction (31ec89c): S4 MET, S5 MET, 0 blockers. Native review `review-da81992c70a51cc0` of 404c127..31ec89c approved. Left for later: a request blocked by Spring's firewall before the chain (`TRACE`, `;` or `//` in the path) answers an empty 401 through `/error`, also before the correction (keep in mind for B4's 413); a JWKS with an untagged P-384/P-521 key would turn a token without `kid` into 500 (Supabase tags `alg`).
+- 2026-12-27, T4: RED 3/3 `JpaUserRepositoryIT` + 7/7 `FlywayMigrationIT` and 6/6 `V1ExpensesIT`, GREEN; full suite 175 tests, 0 failures, 5 skipped (OpenAI). Spot check `V1ExpensesIT` passed. Includes the two follow-ups (narrowed unique translation, `logServerErrorDetail=false`). Risk: item 1 (V9 rewrites stored expenses), item 3, item 4. Commit slice boundary: T4 is its own commit.

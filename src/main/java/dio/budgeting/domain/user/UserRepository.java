@@ -10,5 +10,8 @@ public interface UserRepository {
 
     Optional<User> findBySub(UUID sub);
 
+    default void lockById(Long id) {
+    }
+
     User save(User user);
 }

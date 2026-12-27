@@ -11,8 +11,10 @@ import dio.budgeting.infraestructure.persistence.entity.TransactionEntity;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 @Repository
 public class JpaTransactionRepository implements TransactionRepository {
@@ -30,13 +32,13 @@ public class JpaTransactionRepository implements TransactionRepository {
 
     @Override
     public Optional<Transaction> findByIdAndOwnerId(TransactionId id, Long ownerId) {
-        return transactionEntityRepository.findByIdAndOwnerId(id.id(), ownerId)
+        return transactionEntityRepository.findWebByIdAndOwnerId(id.id(), ownerId)
                 .map(TransactionEntity::toDomain);
     }
 
     @Override
     public List<Transaction> findAllByCategoryAndOwnerId(Category category, Long ownerId) {
-        return transactionEntityRepository.findAllByCategoryAndOwnerId(category, ownerId)
+        return transactionEntityRepository.findWebAllByCategoryAndOwnerId(category, ownerId)
                 .stream()
                 .map(TransactionEntity::toDomain)
                 .toList();
@@ -53,5 +55,19 @@ public class JpaTransactionRepository implements TransactionRepository {
     @Override
     public DashboardAggregate aggregateByOwnerAndPeriod(Long ownerId, Instant from, Instant to) {
         return transactionEntityRepository.aggregateByOwnerAndPeriod(ownerId, from, to);
+    }
+
+    @Override
+    public Optional<Transaction> findByOwnerIdAndExternalId(Long ownerId, UUID externalId) {
+        return transactionEntityRepository.findByOwnerIdAndExternalId(ownerId, externalId)
+                .map(TransactionEntity::toDomain);
+    }
+
+    @Override
+    public List<Transaction> findV1Expenses(Long ownerId, LocalDate from, LocalDate to, Optional<String> categoryId) {
+        List<TransactionEntity> entities = categoryId.isPresent()
+                ? transactionEntityRepository.findV1ExpensesByCategory(ownerId, from, to, categoryId.get())
+                : transactionEntityRepository.findV1Expenses(ownerId, from, to);
+        return entities.stream().map(TransactionEntity::toDomain).toList();
     }
 }

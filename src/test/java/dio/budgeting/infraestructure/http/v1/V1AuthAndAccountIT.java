@@ -3,6 +3,7 @@ package dio.budgeting.infraestructure.http.v1;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.IThrowableProxy;
 import ch.qos.logback.core.read.ListAppender;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -474,6 +475,10 @@ class V1AuthAndAccountIT {
 
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch go = new CountDownLatch(1);
+        Logger rootLogger = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+        ListAppender<ILoggingEvent> rootAppender = new ListAppender<>();
+        rootAppender.start();
+        rootLogger.addAppender(rootAppender);
         try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
             Callable<MvcResult> task = () -> {
                 ready.countDown();
@@ -494,7 +499,13 @@ class V1AuthAndAccountIT {
             assertThat(r1.getResponse().getStatus()).isEqualTo(200);
             assertThat(r2.getResponse().getStatus()).isEqualTo(200);
             assertThat(r1.getResponse().getContentAsString()).isEqualTo(r2.getResponse().getContentAsString());
+        } finally {
+            rootLogger.detachAppender(rootAppender);
+            rootAppender.stop();
         }
+
+        assertNoLogContains(rootAppender.list, email);
+        assertNoLogContains(rootAppender.list, sub.toString());
 
         Integer userCount = jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM public.app_user WHERE sub = ?",
@@ -523,10 +534,23 @@ class V1AuthAndAccountIT {
         mockMvc.perform(get("/v1/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + firstToken))
                 .andExpect(status().isOk());
 
-        mockMvc.perform(get("/v1/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + secondToken))
-                .andExpect(status().isUnauthorized())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.status").value(401));
+        Logger rootLogger = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+        ListAppender<ILoggingEvent> rootAppender = new ListAppender<>();
+        rootAppender.start();
+        rootLogger.addAppender(rootAppender);
+        try {
+            mockMvc.perform(get("/v1/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + secondToken))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.status").value(401));
+        } finally {
+            rootLogger.detachAppender(rootAppender);
+            rootAppender.stop();
+        }
+
+        assertNoLogContains(rootAppender.list, email);
+        assertNoLogContains(rootAppender.list, firstSub.toString());
+        assertNoLogContains(rootAppender.list, secondSub.toString());
 
         assertThat(userRepository.findBySub(secondSub)).isEmpty();
         assertThat(userRepository.findByEmail(email).orElseThrow().sub()).isEqualTo(firstSub);
@@ -572,6 +596,21 @@ class V1AuthAndAccountIT {
 
         User afterUpdate = userRepository.findByEmail(email).orElseThrow();
         assertThat(afterUpdate.sub()).isEqualTo(sub);
+    }
+
+    private static void assertNoLogContains(List<ILoggingEvent> events, String sensitiveValue) {
+        for (ILoggingEvent event : events) {
+            assertThat(event.getFormattedMessage())
+                    .as("Log message from %s must not contain sensitive value", event.getLoggerName())
+                    .doesNotContain(sensitiveValue);
+            IThrowableProxy throwable = event.getThrowableProxy();
+            while (throwable != null) {
+                assertThat(throwable.getMessage())
+                        .as("Throwable message from %s must not contain sensitive value", event.getLoggerName())
+                        .doesNotContain(sensitiveValue);
+                throwable = throwable.getCause();
+            }
+        }
     }
 
     private static String signEs256(ECKey key,
