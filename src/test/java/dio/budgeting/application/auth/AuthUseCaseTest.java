@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -69,9 +70,14 @@ class AuthUseCaseTest {
         }
 
         @Override
+        public Optional<User> findBySub(UUID sub) {
+            return byEmail.values().stream().filter(user -> sub.equals(user.sub())).findFirst();
+        }
+
+        @Override
         public User save(User user) {
             User saved = user.id() == null
-                    ? new User(nextId++, user.email(), user.password(), user.role(), user.weeklyBudgetAmount())
+                    ? new User(nextId++, user.email(), user.password(), user.role(), user.weeklyBudgetAmount(), user.sub())
                     : user;
             byEmail.put(saved.email(), saved);
             return saved;

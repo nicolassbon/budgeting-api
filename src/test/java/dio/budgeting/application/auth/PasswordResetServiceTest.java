@@ -19,6 +19,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -151,8 +152,9 @@ class PasswordResetServiceTest {
 
     @Test
     void shouldResetPasswordAndMarkTokenUsedWhenTokenIsValid() {
+        UUID sub = UUID.randomUUID();
         var userRepository = new InMemoryUserRepository(
-                new User(10L, "user@example.com", "old-hash", UserRole.USER, new BigDecimal("750.00"))
+                new User(10L, "user@example.com", "old-hash", UserRole.USER, new BigDecimal("750.00"), sub)
         );
         var tokenRepository = new InMemoryTokenRepository();
         var mailSender = new CapturingMailSender();
@@ -174,6 +176,7 @@ class PasswordResetServiceTest {
         User updatedUser = userRepository.findById(10L).orElseThrow();
         assertThat(updatedUser.password()).isEqualTo("hashed:new-secret");
         assertThat(updatedUser.weeklyBudgetAmount()).isEqualByComparingTo("750.00");
+        assertThat(updatedUser.sub()).isEqualTo(sub);
         assertThat(tokenRepository.savedTokens.getLast().usedAt()).isEqualTo(NOW);
     }
 
@@ -256,6 +259,11 @@ class PasswordResetServiceTest {
         @Override
         public Optional<User> findByEmail(String email) {
             return Optional.ofNullable(storedUser).filter(user -> user.email().equals(email));
+        }
+
+        @Override
+        public Optional<User> findBySub(UUID sub) {
+            return Optional.ofNullable(storedUser).filter(user -> sub.equals(user.sub()));
         }
 
         @Override

@@ -43,7 +43,7 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
         assertThat(readColumns(databaseName)).containsExactly(
                 new ColumnState("id", "bigint", "NO", "YES"),
                 new ColumnState("description", "character varying", "YES", "NO"),
@@ -57,7 +57,8 @@ class FlywayMigrationIT {
                 new ColumnState("email", "character varying", "NO", "NO"),
                 new ColumnState("password", "character varying", "NO", "NO"),
                 new ColumnState("role", "character varying", "NO", "NO"),
-                new ColumnState("weekly_budget_amount", "numeric", "YES", "NO")
+                new ColumnState("weekly_budget_amount", "numeric", "YES", "NO"),
+                new ColumnState("sub", "uuid", "YES", "NO")
         );
         assertThat(readColumns(databaseName, "password_reset_token")).containsExactly(
                 new ColumnState("id", "bigint", "NO", "YES"),
@@ -67,6 +68,13 @@ class FlywayMigrationIT {
                 new ColumnState("used_at", "timestamp with time zone", "YES", "NO"),
                 new ColumnState("created_at", "timestamp with time zone", "NO", "NO")
         );
+        assertThat(readColumns(databaseName, "user_category")).containsExactly(
+                new ColumnState("owner_id", "bigint", "NO", "NO"),
+                new ColumnState("id", "character varying", "NO", "NO"),
+                new ColumnState("name", "character varying", "NO", "NO"),
+                new ColumnState("deleted", "boolean", "NO", "NO"),
+                new ColumnState("updated_at", "bigint", "NO", "NO")
+        );
     }
 
     @Test
@@ -74,7 +82,7 @@ class FlywayMigrationIT {
         String databaseName = createDatabase();
 
         try (ConfigurableApplicationContext ignored = startBudgetingApplication(databaseName)) {
-            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7");
+            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
         }
 
         assertThatThrownBy(() -> startBudgetingApplication(
@@ -91,7 +99,7 @@ class FlywayMigrationIT {
         String databaseName = createDatabase();
 
         try (ConfigurableApplicationContext ignored = startBudgetingApplication(databaseName)) {
-            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7");
+            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
         }
 
         assertThatThrownBy(() -> startSchemaValidationApplication(databaseName))
@@ -109,10 +117,10 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
         List<TableRlsState> tables = readPublicTableRlsStates(databaseName);
         assertThat(tables).isNotEmpty();
-        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history");
+        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category");
         assertThat(tables).allSatisfy(table -> {
             assertThat(table.rlsEnabled())
                     .as("RLS enabled on public.%s", table.name())
@@ -146,10 +154,10 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8");
         List<TableRlsState> tables = readPublicTableRlsStates(databaseName);
         assertThat(tables).isNotEmpty();
-        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history");
+        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category");
         assertThat(tables).allSatisfy(table -> {
             assertThat(table.rlsEnabled())
                     .as("RLS enabled on public.%s", table.name())
@@ -163,6 +171,26 @@ class FlywayMigrationIT {
             assertThat(countRows(connection, "app_user")).isEqualTo(1);
             assertThat(countRows(connection, "transaction_entity")).isEqualTo(1);
             assertThat(countRows(connection, "password_reset_token")).isEqualTo(1);
+            assertThat(readSeededCategories(connection)).containsExactlyInAnyOrder(
+                    new SeededCategory("comida", "Comida", false, 0L),
+                    new SeededCategory("supermercado", "Supermercado", false, 0L),
+                    new SeededCategory("farmacia", "Farmacia", false, 0L),
+                    new SeededCategory("ropa", "Ropa", false, 0L),
+                    new SeededCategory("transporte", "Transporte", false, 0L),
+                    new SeededCategory("vivienda", "Vivienda", false, 0L),
+                    new SeededCategory("hogar", "Hogar", false, 0L),
+                    new SeededCategory("servicios", "Servicios", false, 0L),
+                    new SeededCategory("entretenimiento", "Entretenimiento", false, 0L),
+                    new SeededCategory("educacion", "Educación", false, 0L),
+                    new SeededCategory("salud", "Salud", false, 0L),
+                    new SeededCategory("cuidado-personal", "Cuidado personal", false, 0L),
+                    new SeededCategory("mascotas", "Mascotas", false, 0L),
+                    new SeededCategory("suscripciones", "Suscripciones", false, 0L),
+                    new SeededCategory("regalos", "Regalos", false, 0L),
+                    new SeededCategory("impuestos", "Impuestos", false, 0L),
+                    new SeededCategory("deudas", "Deudas", false, 0L),
+                    new SeededCategory("otros", "Otros", false, 0L)
+            );
         }
     }
 
@@ -203,6 +231,8 @@ class FlywayMigrationIT {
                         "INSERT INTO transaction_entity (description, amount, category, occurred_at) VALUES ('Blocked', 100, 'OTROS', NOW())");
                 assertRlsDeniedInsert(restrictedConnection,
                         "INSERT INTO password_reset_token (user_id, token_hash, expires_at, created_at) VALUES (1, 'blocked-hash', NOW(), NOW())");
+                assertRlsDeniedInsert(restrictedConnection,
+                        "INSERT INTO user_category (owner_id, id, name, deleted, updated_at) VALUES (1, 'custom', 'Custom', false, 0)");
                 assertRlsDeniedInsert(restrictedConnection,
                         "INSERT INTO flyway_schema_history (installed_rank, version, description, type, script, installed_by, execution_time, success) VALUES (999, '999', 'blocked', 'SQL', 'V999__blocked.sql', 'rls', 1, true)");
             }
@@ -426,6 +456,28 @@ class FlywayMigrationIT {
                     assertThat(sqlException.getSQLState()).isEqualTo("42501");
                     assertThat(sqlException.getMessage()).containsIgnoringCase("row-level security policy");
                 });
+    }
+
+    private static List<SeededCategory> readSeededCategories(Connection connection) throws SQLException {
+        List<SeededCategory> categories = new ArrayList<>();
+        String query = "SELECT id, name, deleted, updated_at FROM public.user_category ORDER BY id";
+
+        try (Statement statement = connection.createStatement();
+             ResultSet resultSet = statement.executeQuery(query)) {
+            while (resultSet.next()) {
+                categories.add(new SeededCategory(
+                        resultSet.getString("id"),
+                        resultSet.getString("name"),
+                        resultSet.getBoolean("deleted"),
+                        resultSet.getLong("updated_at")
+                ));
+            }
+        }
+
+        return categories;
+    }
+
+    private record SeededCategory(String id, String name, boolean deleted, long updatedAt) {
     }
 
     private record TableRlsState(String name, boolean rlsEnabled, boolean rlsForced) {

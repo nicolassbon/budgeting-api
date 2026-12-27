@@ -8,11 +8,14 @@ import dio.budgeting.application.port.in.AuthUseCase;
 import dio.budgeting.application.port.in.DashboardUseCase;
 import dio.budgeting.application.port.in.PasswordResetUseCase;
 import dio.budgeting.application.port.in.TransactionUseCase;
+import dio.budgeting.application.port.in.V1AccountUseCase;
 import dio.budgeting.application.port.out.AuthenticatedUserProvider;
 import dio.budgeting.application.port.out.PasswordHasher;
 import dio.budgeting.application.port.out.PasswordResetMailSender;
 import dio.budgeting.application.port.out.TransactionRunner;
+import dio.budgeting.application.v1.V1AccountService;
 import dio.budgeting.domain.TransactionRepository;
+import dio.budgeting.domain.category.UserCategoryRepository;
 import dio.budgeting.domain.user.PasswordResetTokenRepository;
 import dio.budgeting.domain.user.UserRepository;
 import org.springframework.context.annotation.Bean;
@@ -59,5 +62,13 @@ public class ApplicationConfig {
                 clock,
                 transactionRunner
         );
+    }
+
+    @Bean
+    V1AccountUseCase v1AccountUseCase(UserRepository userRepository,
+                                      UserCategoryRepository userCategoryRepository,
+                                      PasswordHasher passwordHasher,
+                                      TransactionRunner transactionRunner) {
+        return new V1AccountService(userRepository, userCategoryRepository, passwordHasher, transactionRunner);
     }
 }

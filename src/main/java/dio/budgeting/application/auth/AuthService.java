@@ -31,7 +31,7 @@ public class AuthService implements AuthUseCase {
     public BigDecimal updateWeeklyBudget(String email, BigDecimal amount) {
         return transactionRunner.execute(() -> {
             User existing = requireUser(email);
-            User updated = new User(existing.id(), existing.email(), existing.password(), existing.role(), amount);
+            User updated = new User(existing.id(), existing.email(), existing.password(), existing.role(), amount, existing.sub());
 
             return userRepository.save(updated).weeklyBudgetAmount();
         });

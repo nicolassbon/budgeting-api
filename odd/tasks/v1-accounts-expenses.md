@@ -92,7 +92,7 @@ User requirements are quoted. Lines marked (D) are technical decisions of the pa
 
 - [x] T1 Close register (S1) - worker, commit "feat: close registration"
 - [x] T2 RLS and SSL (S2, S3) - worker, commit "feat: enable RLS and mandatory Postgres SSL"
-- [ ] T3 Token, accounts, categories, `GET /v1/me` (S4, S5, S6) - worker
+- [x] T3 Token, accounts, categories, `GET /v1/me` (S4, S5, S6) - worker, commit "feat: add /v1 Supabase JWT auth, account provisioning, and categories"
 - [ ] T4 Expenses and backlog (S7, S8, S9, S10) - worker
 - [ ] T5 Independent verification, TLS probe of the real database, pull request - parent
 
@@ -103,4 +103,5 @@ User requirements are quoted. Lines marked (D) are technical decisions of the pa
 - Forecast: about 1500 changed lines, half of them tests. One pull request, as the backlog says; one commit per task.
 - `.env` and `.env.example` cannot be read or edited by agents (local policy). New variables are documented in the README.
 - 2026-12-27, T1: RED 3 of 8 in `AuthControllerTest`, GREEN; full suite 140 tests, 0 failures, 5 skipped (OpenAI), 53 s.
-- 2026-12-27, T2: RED 9 of 12 in persistence ITs, PROBE SQL State 55P03 on V7 locking `flyway_schema_history` -> `afterMigrate.sql`, GREEN 12/12; full suite 146 tests, 0 failures, 5 skipped (OpenAI). Spot check `dio.budgeting.infraestructure.persistence.*` passed (38 s).
+- 2026-12-27, T2: RED 9 of 12 in persistence ITs, PROBE SQL State 55P03 on V7 locking `flyway_schema_history` -> `afterMigrate.sql`, GREEN 12/12; full suite 146 tests, 0 failures, 5 skipped (OpenAI). Spot check `dio.budgeting.infraestructure.persistence.*` passed (38 s). Independent verify: S2 MET, S3 MET, 0 blockers; native review `review-cef9a6445a81f306` approved.
+- 2026-12-27, T3: RED 14/14 in `FlywayMigrationIT` + `V1AuthAndAccountIT`, GREEN; full suite 161 tests, 0 failures, 5 skipped (OpenAI), 1m 7s. Spot check `V1AuthAndAccountIT` + `V1AccountServiceTest` passed (19 s).

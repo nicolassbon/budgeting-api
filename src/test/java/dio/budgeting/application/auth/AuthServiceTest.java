@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -51,9 +52,10 @@ class AuthServiceTest {
     }
 
     @Test
-    void shouldUpdateWeeklyBudgetAndSaveExistingUser() {
+    void shouldUpdateWeeklyBudgetAndSaveExistingUserPreservingSub() {
+        UUID sub = UUID.randomUUID();
         var repository = new FakeUserRepository();
-        repository.userToFind = Optional.of(userWithBudget(null));
+        repository.userToFind = Optional.of(new User(1L, "user@example.com", "encoded-password", UserRole.USER, null, sub));
         var service = new AuthService(repository, DIRECT_RUNNER);
 
         BigDecimal amount = service.updateWeeklyBudget("USER@example.com", new BigDecimal("900.75"));
@@ -64,6 +66,7 @@ class AuthServiceTest {
         assertThat(repository.savedUser.password()).isEqualTo("encoded-password");
         assertThat(repository.savedUser.role()).isEqualTo(UserRole.USER);
         assertThat(repository.savedUser.weeklyBudgetAmount()).isEqualByComparingTo("900.75");
+        assertThat(repository.savedUser.sub()).isEqualTo(sub);
         assertThat(amount).isEqualByComparingTo("900.75");
     }
 
@@ -108,6 +111,11 @@ class AuthServiceTest {
         public Optional<User> findByEmail(String email) {
             emailToFind = email;
             return userToFind;
+        }
+
+        @Override
+        public Optional<User> findBySub(UUID sub) {
+            return userToFind.filter(user -> sub.equals(user.sub()));
         }
 
         @Override
