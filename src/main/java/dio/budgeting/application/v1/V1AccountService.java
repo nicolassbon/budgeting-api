@@ -71,6 +71,9 @@ public class V1AccountService implements V1AccountUseCase {
 
         Optional<User> existingByEmail = userRepository.findByEmail(normalizedEmail);
         if (existingByEmail.isPresent()) {
+            if (sub.equals(existingByEmail.get().sub())) {
+                return V1Account.from(existingByEmail.get());
+            }
             log.warn("Rejected /v1 account provisioning due to email conflict with an existing account");
             throw new V1AccountConflictException();
         }

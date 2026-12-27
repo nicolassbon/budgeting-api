@@ -23,6 +23,7 @@ import dio.budgeting.TestUsers;
 import dio.budgeting.application.port.out.PasswordHasher;
 import dio.budgeting.domain.user.User;
 import dio.budgeting.domain.user.UserRepository;
+import dio.budgeting.infraestructure.security.V1UnhandledExceptionFilter;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,6 +38,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -60,6 +62,10 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
@@ -85,7 +91,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup;
 
-@SpringBootTest(classes = BudgetingApplication.class, properties = {
+@SpringBootTest(classes = BudgetingApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.ai.openai.api-key=test-key",
         "spring.docker.compose.enabled=false",
         "app.allowed-origins=https://app.example.com, https://mobile.example.com"
@@ -107,6 +113,7 @@ class V1AuthAndAccountIT {
     private static RSAKey rsaSigningKey;
     private static final AtomicInteger jwksRequestCount = new AtomicInteger();
     private static final AtomicInteger jwksRequestsAtStartup = new AtomicInteger(-1);
+    private static volatile boolean jwksFail;
 
     @BeforeAll
     static void startJwksServer() throws Exception {
@@ -121,6 +128,11 @@ class V1AuthAndAccountIT {
         jwksServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         jwksServer.createContext("/auth/v1/.well-known/jwks.json", exchange -> {
             jwksRequestCount.incrementAndGet();
+            if (jwksFail) {
+                exchange.sendResponseHeaders(500, -1);
+                exchange.close();
+                return;
+            }
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, jwksJson.length);
             exchange.getResponseBody().write(jwksJson);
@@ -144,6 +156,9 @@ class V1AuthAndAccountIT {
         registry.add("spring.datasource.password", POSTGRESQL::getPassword);
         registry.add("supabase.url", () -> supabaseBaseUrl);
     }
+
+    @LocalServerPort
+    private int port;
 
     @Autowired
     private WebApplicationContext webApplicationContext;
@@ -239,7 +254,8 @@ class V1AuthAndAccountIT {
                 "Bearer " + signEs256(signingKey, "not-a-uuid", "badsub@example.com", validIssuer, "authenticated", future),
                 "Bearer " + signEs256(signingKey, "1-1-1-1-1", "loosesub@example.com", validIssuer, "authenticated", future),
                 "Bearer " + signEs256(signingKey, validSub, null, validIssuer, "authenticated", future),
-                "Bearer " + signEs256(signingKey, validSub, "   ", validIssuer, "authenticated", future)
+                "Bearer " + signEs256(signingKey, validSub, "   ", validIssuer, "authenticated", future),
+                "Bearer " + signEs256(signingKey, validSub, "noexp@example.com", validIssuer, "authenticated", null)
         );
 
         for (String headerValue : invalidAuthHeaders) {
@@ -383,6 +399,67 @@ class V1AuthAndAccountIT {
     }
 
     @Test
+    void shouldReturnProblemJson405And406OnFrameworkErrors() throws Exception {
+        HttpClient client = HttpClient.newHttpClient();
+        String validToken = signEs256(
+                signingKey, UUID.randomUUID().toString(), "method-" + UUID.randomUUID() + "@example.com",
+                supabaseBaseUrl + "/auth/v1", "authenticated", Instant.now().plusSeconds(300)
+        );
+
+        HttpResponse<String> postResp = client.send(
+                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/v1/me"))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + validToken)
+                        .POST(HttpRequest.BodyPublishers.noBody()).build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertThat(postResp.statusCode()).isEqualTo(405);
+        assertThat(postResp.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("")).startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+        assertThat(postResp.headers().firstValue(HttpHeaders.ALLOW).orElse("")).contains("GET");
+        assertThat(postResp.body()).contains("\"status\":405").contains("\"title\"");
+
+        HttpResponse<String> notAcceptableResp = client.send(
+                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/v1/me"))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + validToken)
+                        .header(HttpHeaders.ACCEPT, MediaType.TEXT_PLAIN_VALUE)
+                        .GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertThat(notAcceptableResp.statusCode()).isEqualTo(406);
+        assertThat(notAcceptableResp.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("")).startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+        assertThat(notAcceptableResp.body()).contains("\"status\":406").contains("\"title\"");
+    }
+
+    @Test
+    void shouldReturnLoggedProblemJson500OnJwksOutageInsteadOf401() throws Exception {
+        HttpClient client = HttpClient.newHttpClient();
+        ECKey uncachedKey = new ECKeyGenerator(Curve.P_256).keyID("outage-kid-" + UUID.randomUUID()).generate();
+        String outageToken = signEs256(
+                uncachedKey, UUID.randomUUID().toString(), "outage@example.com",
+                supabaseBaseUrl + "/auth/v1", "authenticated", Instant.now().plusSeconds(300)
+        );
+        Logger filterLogger = (Logger) LoggerFactory.getLogger(V1UnhandledExceptionFilter.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        filterLogger.addAppender(appender);
+        jwksFail = true;
+        try {
+            HttpResponse<String> outageResp = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/v1/me"))
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + outageToken)
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertThat(outageResp.statusCode()).isEqualTo(500);
+            assertThat(outageResp.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("")).startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+            assertThat(outageResp.body()).isEqualTo("{\"title\":\"Internal Server Error\",\"status\":500}");
+            assertThat(appender.list).anyMatch(e -> e.getLevel().isGreaterOrEqual(Level.ERROR));
+        } finally {
+            jwksFail = false;
+            filterLogger.detachAppender(appender);
+        }
+    }
+
+    @Test
     void shouldCreateSingleAccountAnd18CategoriesForConcurrentFirstRequests() throws Exception {
         UUID sub = UUID.randomUUID();
         String email = "concurrent-" + sub + "@example.com";
@@ -507,8 +584,10 @@ class V1AuthAndAccountIT {
                 .subject(sub)
                 .issuer(issuer)
                 .audience(audience)
-                .expirationTime(Date.from(expiresAt))
                 .issueTime(Date.from(Instant.now().minusSeconds(10)));
+        if (expiresAt != null) {
+            claims.expirationTime(Date.from(expiresAt));
+        }
         if (email != null) {
             claims.claim("email", email);
         }

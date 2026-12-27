@@ -28,6 +28,9 @@ public class V1JwtAuthenticationConverter implements Converter<Jwt, AbstractAuth
 
     @Override
     public AbstractAuthenticationToken convert(Jwt jwt) {
+        if (jwt.getExpiresAt() == null) {
+            throw new BadCredentialsException("Missing token expiration");
+        }
         UUID sub = parseStrictUuid(jwt.getSubject());
         Object emailClaim = jwt.getClaim("email");
         if (!(emailClaim instanceof String email) || email.isBlank()) {

@@ -162,6 +162,34 @@ class V1AccountServiceTest {
     }
 
     @Test
+    void shouldReturnAccountWithoutConflictWhenSameSubCommitsBetweenSubAndEmailReads() {
+        UUID sub = UUID.randomUUID();
+        User concurrentUser = new User(77L, "interleaved@example.com", "hashed:other", UserRole.USER, null, sub);
+        var userRepository = new InMemoryUserRepository() {
+            @Override
+            public Optional<User> findByEmail(String email) {
+                super.save(concurrentUser);
+                return super.findByEmail(email);
+            }
+        };
+        var service = new V1AccountService(userRepository, new InMemoryUserCategoryRepository(), FAKE_HASHER, DIRECT_RUNNER);
+
+        Logger logger = (Logger) LoggerFactory.getLogger(V1AccountService.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            V1Account account = service.resolveOrCreate(sub, "interleaved@example.com");
+            assertThat(account.id()).isEqualTo(77L);
+            assertThat(account.sub()).isEqualTo(sub);
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        assertThat(appender.list).noneMatch(e -> e.getLevel().isGreaterOrEqual(Level.WARN));
+    }
+
+    @Test
     void shouldRejectMissingSubOrBlankEmail() {
         var service = new V1AccountService(
                 new InMemoryUserRepository(),

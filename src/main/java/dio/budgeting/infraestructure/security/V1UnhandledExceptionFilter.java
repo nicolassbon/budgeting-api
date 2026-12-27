@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -25,16 +26,22 @@ public class V1UnhandledExceptionFilter extends OncePerRequestFilter {
                                     FilterChain filterChain) throws ServletException, IOException {
         try {
             filterChain.doFilter(request, response);
+        } catch (AuthenticationServiceException ex) {
+            writeInternalError(response, ex);
         } catch (AuthenticationException | AccessDeniedException ex) {
             throw ex;
         } catch (Exception ex) {
-            log.error("Unhandled failure in /v1 request", ex);
-            if (!response.isCommitted()) {
-                response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
-                response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-                response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-                response.getWriter().write(INTERNAL_ERROR_PROBLEM_JSON);
-            }
+            writeInternalError(response, ex);
+        }
+    }
+
+    private static void writeInternalError(HttpServletResponse response, Exception ex) throws IOException {
+        log.error("Unhandled failure in /v1 request", ex);
+        if (!response.isCommitted()) {
+            response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+            response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+            response.getWriter().write(INTERNAL_ERROR_PROBLEM_JSON);
         }
     }
 }
