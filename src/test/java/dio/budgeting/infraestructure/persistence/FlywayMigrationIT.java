@@ -2,6 +2,7 @@ package dio.budgeting.infraestructure.persistence;
 
 import dio.budgeting.BudgetingApplication;
 
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -13,6 +14,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -41,7 +43,7 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7");
         assertThat(readColumns(databaseName)).containsExactly(
                 new ColumnState("id", "bigint", "NO", "YES"),
                 new ColumnState("description", "character varying", "YES", "NO"),
@@ -72,7 +74,7 @@ class FlywayMigrationIT {
         String databaseName = createDatabase();
 
         try (ConfigurableApplicationContext ignored = startBudgetingApplication(databaseName)) {
-            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6");
+            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7");
         }
 
         assertThatThrownBy(() -> startBudgetingApplication(
@@ -89,7 +91,7 @@ class FlywayMigrationIT {
         String databaseName = createDatabase();
 
         try (ConfigurableApplicationContext ignored = startBudgetingApplication(databaseName)) {
-            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6");
+            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7");
         }
 
         assertThatThrownBy(() -> startSchemaValidationApplication(databaseName))
@@ -97,6 +99,122 @@ class FlywayMigrationIT {
                 .hasMessageContaining("missing column [notes]");
 
         assertThat(readColumnNames(databaseName)).doesNotContain("notes");
+    }
+
+    @Test
+    void should_enableRowLevelSecurityOnAllPublicTables_when_migratingFromEmptyDatabase() throws SQLException {
+        String databaseName = createDatabase();
+
+        try (ConfigurableApplicationContext context = startBudgetingApplication(databaseName)) {
+            assertThat(context.isActive()).isTrue();
+        }
+
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7");
+        List<TableRlsState> tables = readPublicTableRlsStates(databaseName);
+        assertThat(tables).isNotEmpty();
+        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history");
+        assertThat(tables).allSatisfy(table -> {
+            assertThat(table.rlsEnabled())
+                    .as("RLS enabled on public.%s", table.name())
+                    .isTrue();
+            assertThat(table.rlsForced())
+                    .as("RLS not forced on public.%s", table.name())
+                    .isFalse();
+        });
+        assertThat(countPublicPolicies(databaseName)).isZero();
+    }
+
+    @Test
+    void should_enableRowLevelSecurityOnAllPublicTables_when_migratingFromV6WithExistingData() throws SQLException {
+        String databaseName = createDatabase();
+
+        Flyway.configure()
+                .dataSource(databaseUrl(databaseName), POSTGRESQL.getUsername(), POSTGRESQL.getPassword())
+                .locations("classpath:db/migration")
+                .target("6")
+                .load()
+                .migrate();
+
+        try (Connection connection = openOwnerConnection(databaseName);
+             Statement statement = connection.createStatement()) {
+            statement.execute("ALTER TABLE public.flyway_schema_history DISABLE ROW LEVEL SECURITY");
+        }
+
+        seedSampleData(databaseName);
+
+        try (ConfigurableApplicationContext context = startBudgetingApplication(databaseName)) {
+            assertThat(context.isActive()).isTrue();
+        }
+
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7");
+        List<TableRlsState> tables = readPublicTableRlsStates(databaseName);
+        assertThat(tables).isNotEmpty();
+        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history");
+        assertThat(tables).allSatisfy(table -> {
+            assertThat(table.rlsEnabled())
+                    .as("RLS enabled on public.%s", table.name())
+                    .isTrue();
+            assertThat(table.rlsForced())
+                    .as("RLS not forced on public.%s", table.name())
+                    .isFalse();
+        });
+
+        try (Connection connection = openOwnerConnection(databaseName)) {
+            assertThat(countRows(connection, "app_user")).isEqualTo(1);
+            assertThat(countRows(connection, "transaction_entity")).isEqualTo(1);
+            assertThat(countRows(connection, "password_reset_token")).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void should_denyReadAndInsertToNonOwnerWithFullGrants_when_rowLevelSecurityEnabled() throws SQLException {
+        String databaseName = createDatabase();
+        String roleName = "rls_user_" + UUID.randomUUID().toString().replace("-", "");
+        String rolePassword = "rls_password";
+
+        try (ConfigurableApplicationContext context = startBudgetingApplication(databaseName)) {
+            assertThat(context.isActive()).isTrue();
+        }
+
+        seedSampleData(databaseName);
+
+        try (Connection ownerConnection = openOwnerConnection(databaseName);
+             Statement statement = ownerConnection.createStatement()) {
+            statement.execute("CREATE ROLE \"" + roleName + "\" LOGIN PASSWORD '" + rolePassword + "' NOBYPASSRLS");
+            statement.execute("GRANT USAGE ON SCHEMA public TO \"" + roleName + "\"");
+            statement.execute("GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO \"" + roleName + "\"");
+            statement.execute("GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO \"" + roleName + "\"");
+        }
+
+        try {
+            List<TableRlsState> tables = readPublicTableRlsStates(databaseName);
+
+            try (Connection restrictedConnection = DriverManager.getConnection(
+                    databaseUrl(databaseName), roleName, rolePassword)) {
+                for (TableRlsState table : tables) {
+                    assertThat(countRows(restrictedConnection, table.name()))
+                            .as("Non-owner cannot read rows from public.%s", table.name())
+                            .isZero();
+                }
+
+                assertRlsDeniedInsert(restrictedConnection,
+                        "INSERT INTO app_user (email, password, role) VALUES ('blocked@example.com', 'hash', 'USER')");
+                assertRlsDeniedInsert(restrictedConnection,
+                        "INSERT INTO transaction_entity (description, amount, category, occurred_at) VALUES ('Blocked', 100, 'OTROS', NOW())");
+                assertRlsDeniedInsert(restrictedConnection,
+                        "INSERT INTO password_reset_token (user_id, token_hash, expires_at, created_at) VALUES (1, 'blocked-hash', NOW(), NOW())");
+                assertRlsDeniedInsert(restrictedConnection,
+                        "INSERT INTO flyway_schema_history (installed_rank, version, description, type, script, installed_by, execution_time, success) VALUES (999, '999', 'blocked', 'SQL', 'V999__blocked.sql', 'rls', 1, true)");
+            }
+        } finally {
+            try (Connection ownerConnection = openOwnerConnection(databaseName);
+                 Statement statement = ownerConnection.createStatement()) {
+                statement.execute("REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM \"" + roleName + "\"");
+                statement.execute("REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM \"" + roleName + "\"");
+                statement.execute("REVOKE USAGE ON SCHEMA public FROM \"" + roleName + "\"");
+                statement.execute("DROP ROLE IF EXISTS \"" + roleName + "\"");
+            }
+        }
     }
 
     private static ConfigurableApplicationContext startBudgetingApplication(String databaseName, String... extraProperties) {
@@ -224,6 +342,93 @@ class FlywayMigrationIT {
         return readColumns(databaseName).stream()
                 .map(ColumnState::name)
                 .toList();
+    }
+
+    private static Connection openOwnerConnection(String databaseName) throws SQLException {
+        return DriverManager.getConnection(databaseUrl(databaseName), POSTGRESQL.getUsername(), POSTGRESQL.getPassword());
+    }
+
+    private static void seedSampleData(String databaseName) throws SQLException {
+        try (Connection connection = openOwnerConnection(databaseName);
+             Statement statement = connection.createStatement()) {
+            statement.execute("""
+                    INSERT INTO app_user (email, password, role)
+                    VALUES ('owner@example.com', 'encoded-password', 'USER')
+                    """);
+            statement.execute("""
+                    INSERT INTO transaction_entity (description, amount, category, owner_id, occurred_at)
+                    SELECT 'Coffee', 2500, 'COMIDA', id, NOW()
+                    FROM app_user
+                    WHERE email = 'owner@example.com'
+                    """);
+            statement.execute("""
+                    INSERT INTO password_reset_token (user_id, token_hash, expires_at, created_at)
+                    SELECT id, 'seed-token-hash', NOW() + INTERVAL '30 minutes', NOW()
+                    FROM app_user
+                    WHERE email = 'owner@example.com'
+                    """);
+        }
+    }
+
+    private static List<TableRlsState> readPublicTableRlsStates(String databaseName) throws SQLException {
+        List<TableRlsState> states = new ArrayList<>();
+        String query = """
+                SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public'
+                  AND c.relkind IN ('r', 'p')
+                ORDER BY c.relname
+                """;
+
+        try (Connection connection = openOwnerConnection(databaseName);
+             Statement statement = connection.createStatement();
+             ResultSet resultSet = statement.executeQuery(query)) {
+            while (resultSet.next()) {
+                states.add(new TableRlsState(
+                        resultSet.getString("relname"),
+                        resultSet.getBoolean("relrowsecurity"),
+                        resultSet.getBoolean("relforcerowsecurity")
+                ));
+            }
+        }
+
+        return states;
+    }
+
+    private static int countPublicPolicies(String databaseName) throws SQLException {
+        try (Connection connection = openOwnerConnection(databaseName);
+             Statement statement = connection.createStatement();
+             ResultSet resultSet = statement.executeQuery(
+                     "SELECT count(*) FROM pg_policies WHERE schemaname = 'public'")) {
+            resultSet.next();
+            return resultSet.getInt(1);
+        }
+    }
+
+    private static int countRows(Connection connection, String tableName) throws SQLException {
+        try (Statement statement = connection.createStatement();
+             ResultSet resultSet = statement.executeQuery("SELECT count(*) FROM public.\"" + tableName + "\"")) {
+            resultSet.next();
+            return resultSet.getInt(1);
+        }
+    }
+
+    private static void assertRlsDeniedInsert(Connection connection, String insertSql) {
+        assertThatThrownBy(() -> {
+            try (Statement statement = connection.createStatement()) {
+                statement.executeUpdate(insertSql);
+            }
+        })
+                .isInstanceOf(SQLException.class)
+                .satisfies(error -> {
+                    SQLException sqlException = (SQLException) error;
+                    assertThat(sqlException.getSQLState()).isEqualTo("42501");
+                    assertThat(sqlException.getMessage()).containsIgnoringCase("row-level security policy");
+                });
+    }
+
+    private record TableRlsState(String name, boolean rlsEnabled, boolean rlsForced) {
     }
 
     private record ColumnState(String name, String dataType, String nullable, String identity) {

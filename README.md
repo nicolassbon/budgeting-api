@@ -168,8 +168,12 @@ This is the demo voice flow. It intentionally combines transcription, LLM tool c
    |----------|---------|
    | `OPENAI_API_KEY` | Required for real AI flows and AI integration tests. |
    | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Optional local database overrides. Defaults match Compose. |
+   | `POSTGRES_HOST`, `POSTGRES_PORT` | PostgreSQL host and port (defaults: `localhost`, `5432`). |
+   | `POSTGRES_SSLMODE` | PostgreSQL JDBC SSL mode (`prefer` by default for local Docker; set `require` in production). |
    | `RESEND_API_KEY`, `RESEND_SENDER` | Optional password reset email delivery. Missing API key skips sending and logs a warning. |
    | `PASSWORD_RESET_BASE_URL`, `PASSWORD_RESET_TOKEN_TTL` | Password reset link base URL and token lifetime. |
+
+   For Supabase in production, connect through the session pooler on port `5432` with `POSTGRES_USER=postgres.<project-ref>` and `POSTGRES_SSLMODE=require`, because the direct database host is IPv6-only.
 
 3. Run the full stack:
 
