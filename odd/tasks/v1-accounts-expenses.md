@@ -94,7 +94,7 @@ User requirements are quoted. Lines marked (D) are technical decisions of the pa
 - [x] T2 RLS and SSL (S2, S3) - worker, commit "feat: enable RLS and mandatory Postgres SSL"
 - [x] T3 Token, accounts, categories, `GET /v1/me` (S4, S5, S6) - worker, commit "feat: add /v1 Supabase JWT auth, account provisioning, and categories"
 - [x] T4 Expenses and backlog (S7, S8, S9, S10) - worker, commit "feat: add /v1 expenses shared with the web"
-- [ ] T5 Independent verification, TLS probe of the real database, pull request - parent
+- [x] T5 Independent verification, TLS probe of the real database, pull request - parent (PR #2)
 
 ## Log
 
@@ -116,3 +116,4 @@ User requirements are quoted. Lines marked (D) are technical decisions of the pa
 - 2026-12-27, original `updatedAt` stored in `client_updated_at` (V9). The writer stopped on an Antigravity quota limit before reporting; the parent ran the full suite on its tree: 181 tests, 0 failures, 5 skipped. RED for these cases is the verifier's run on ce827d2 (p1, p2, p5, h1).
 - 2026-12-27, verification of 8b50396: MET (S7-S9 as touched), 0 blockers; native review `review-84a86e7d5d89bb82` approved. Accepted as contract-literal: a repeated losing PUT logs `discarded` each time (the S8 "logs nothing" line covers repeats of the stored record); a late retry from a fast clock can replace a newer edit, which stays in the log (rules 5 and 3).
 - Pending in T5: TLS probe of the real database (needs the user's connection) and the pull request.
+- 2026-12-27, TLS probe of the real database, run by the user: `psql sslmode=require` to the Supabase session pooler (aws-1-sa-east-1, port 5432) connected with TLSv1.3, TLS_AES_256_GCM_SHA384. Checked with psql, not with the application.
