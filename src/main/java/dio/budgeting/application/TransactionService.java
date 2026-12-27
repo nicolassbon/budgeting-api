@@ -87,7 +87,8 @@ public class TransactionService implements TransactionUseCase {
                             categoryId,
                             day,
                             false,
-                            updatedAt
+                            updatedAt,
+                            null
                     )
             );
             return TransactionOutput.from(transaction);
@@ -130,7 +131,8 @@ public class TransactionService implements TransactionUseCase {
                             categoryId,
                             day,
                             current.isDeleted(),
-                            updatedAt
+                            updatedAt,
+                            null
                     )
             );
 

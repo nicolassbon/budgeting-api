@@ -25,6 +25,7 @@ public class Transaction {
     private final LocalDate day;
     private final boolean deleted;
     private final long updatedAt;
+    private final Long clientUpdatedAt;
 
     public Transaction(TransactionId id, String description, long amountCents, Category category) {
         this(id, description, amountCents, category, null, null);
@@ -68,6 +69,22 @@ public class Transaction {
                        LocalDate day,
                        boolean deleted,
                        long updatedAt) {
+        this(id, description, amountCents, category, ownerId, occurredAt, externalId, currency, categoryId, day, deleted, updatedAt, null);
+    }
+
+    public Transaction(TransactionId id,
+                       String description,
+                       long amountCents,
+                       Category category,
+                       Long ownerId,
+                       Instant occurredAt,
+                       UUID externalId,
+                       Currency currency,
+                       String categoryId,
+                       LocalDate day,
+                       boolean deleted,
+                       long updatedAt,
+                       Long clientUpdatedAt) {
         this.id = id;
         this.description = description;
         this.amountCents = amountCents;
@@ -80,6 +97,7 @@ public class Transaction {
         this.day = day;
         this.deleted = deleted;
         this.updatedAt = updatedAt;
+        this.clientUpdatedAt = clientUpdatedAt;
     }
 
     public Transaction(String description, long amountCents, Category category) {

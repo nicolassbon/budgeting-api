@@ -690,6 +690,76 @@ class V1ExpensesIT {
                 .andExpect(jsonPath("$.items[2].description").value("Sin descripción"));
     }
 
+    @Test
+    void shouldKeepClampedRetryIdempotentAfterRealClockPassesOriginalTimeAndClearOnWebEdit() throws Exception {
+        UUID sub = UUID.randomUUID();
+        String email = "skew-retry@example.com";
+        String token = tokenFor(sub, email);
+        UUID id = UUID.randomUUID();
+
+        long originalFuture = Instant.now().toEpochMilli() + 2000;
+        String body = expenseJson(id.toString(), "Coffee", 100, "ARS", "comida", "2026-03-20", false, originalFuture);
+
+        String first = mockMvc.perform(put("/v1/expenses/{id}", id)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.clientUpdatedAt").doesNotExist())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(countChangeLogs()).isZero();
+
+        // Immediate retry while originalFuture is still ahead of server clock
+        String beforePass = mockMvc.perform(put("/v1/expenses/{id}", id)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(beforePass).isEqualTo(first);
+        assertThat(countChangeLogs()).isZero();
+
+        // Retry after real server clock passes originalFuture
+        Thread.sleep(2500);
+        String afterPass = mockMvc.perform(put("/v1/expenses/{id}", id)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(afterPass).isEqualTo(first);
+        assertThat(countChangeLogs()).isZero();
+
+        // Web edit clears the stored original client updatedAt; subsequent app retry is no longer a repeat
+        User user = userRepository.findBySub(sub).orElseThrow();
+        userRepository.save(new User(user.id(), user.email(), passwordHasher.encode("web-pass"), user.role(), user.weeklyBudgetAmount(), user.sub()));
+        MockHttpSession session = loginWeb(email, "web-pass");
+        Long numericId = jdbcTemplate.queryForObject(
+                "SELECT id FROM transaction_entity WHERE external_id = ?", Long.class, id);
+
+        mockMvc.perform(put("/transactions/{id}", numericId)
+                        .session(session).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"description":"Coffee","amount":100,"category":"COMIDA"}
+                                """))
+                .andExpect(status().isOk());
+
+        Long clearedClientUpdatedAt = jdbcTemplate.queryForObject(
+                "SELECT client_updated_at FROM transaction_entity WHERE id = ?", Long.class, numericId);
+        assertThat(clearedClientUpdatedAt).isNull();
+
+        mockMvc.perform(put("/v1/expenses/{id}", id)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk());
+        assertThat(countChangeLogs()).isEqualTo(1);
+        Map<String, Object> lastLog = jdbcTemplate.queryForMap("SELECT outcome, updated_at FROM expense_change_log ORDER BY id DESC LIMIT 1");
+        assertThat(lastLog.get("outcome")).isEqualTo("discarded");
+        assertThat(((Number) lastLog.get("updated_at")).longValue()).isEqualTo(originalFuture);
+    }
+
     private void putExpense(String token, UUID id, String desc, long amountCents, String currency,
                             String categoryId, String day, boolean deleted, long updatedAt) throws Exception {
         mockMvc.perform(put("/v1/expenses/{id}", id)

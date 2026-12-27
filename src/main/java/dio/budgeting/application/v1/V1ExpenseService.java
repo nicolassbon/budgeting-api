@@ -65,8 +65,7 @@ public class V1ExpenseService implements V1ExpenseUseCase {
             userRepository.lockById(ownerId);
 
             long nowMillis = clock.millis();
-            boolean clamped = incoming.updatedAt() > nowMillis;
-            long clampedUpdatedAt = clamped ? nowMillis : incoming.updatedAt();
+            long clampedUpdatedAt = Math.min(incoming.updatedAt(), nowMillis);
             V1Expense candidate = new V1Expense(
                     incoming.id(),
                     incoming.description(),
@@ -92,14 +91,15 @@ public class V1ExpenseService implements V1ExpenseUseCase {
                         candidate.categoryId(),
                         candidate.day(),
                         candidate.deleted(),
-                        candidate.updatedAt()
+                        candidate.updatedAt(),
+                        incoming.updatedAt()
                 );
                 transactionRepository.save(created);
                 return candidate;
             }
 
             Transaction stored = existingOpt.get();
-            if (isIdentical(stored, candidate, incoming.updatedAt(), clamped)) {
+            if (isIdentical(stored, candidate, incoming.updatedAt())) {
                 return toV1Expense(stored);
             }
 
@@ -121,7 +121,8 @@ public class V1ExpenseService implements V1ExpenseUseCase {
                         candidate.categoryId(),
                         candidate.day(),
                         candidate.deleted(),
-                        candidate.updatedAt()
+                        candidate.updatedAt(),
+                        incoming.updatedAt()
                 );
                 transactionRepository.save(updated);
                 return candidate;
@@ -142,9 +143,9 @@ public class V1ExpenseService implements V1ExpenseUseCase {
         return incoming.updatedAt() > stored.getUpdatedAt();
     }
 
-    private static boolean isIdentical(Transaction stored, V1Expense candidate, long rawUpdatedAt, boolean clamped) {
+    private static boolean isIdentical(Transaction stored, V1Expense candidate, long rawUpdatedAt) {
         boolean sameUpdatedAt = stored.getUpdatedAt() == candidate.updatedAt()
-                || (clamped && rawUpdatedAt >= stored.getUpdatedAt());
+                || Objects.equals(stored.getClientUpdatedAt(), rawUpdatedAt);
         return sameUpdatedAt
                 && Objects.equals(sanitizeDescription(stored.getDescription()), candidate.description())
                 && stored.getAmountCents() == candidate.amountCents()

@@ -62,6 +62,9 @@ public class TransactionEntity {
     @Column(name = "updated_at", nullable = false)
     private long updatedAt;
 
+    @Column(name = "client_updated_at")
+    private Long clientUpdatedAt;
+
     public static TransactionEntity from(Transaction transaction) {
         return new TransactionEntity(
                 transaction.getId().id(),
@@ -75,7 +78,8 @@ public class TransactionEntity {
                 transaction.getCategoryId(),
                 transaction.getDay(),
                 transaction.isDeleted(),
-                transaction.getUpdatedAt()
+                transaction.getUpdatedAt(),
+                transaction.getClientUpdatedAt()
         );
     }
 
@@ -92,7 +96,8 @@ public class TransactionEntity {
                 this.categoryId,
                 this.day,
                 this.deleted,
-                this.updatedAt
+                this.updatedAt,
+                this.clientUpdatedAt
         );
     }
 

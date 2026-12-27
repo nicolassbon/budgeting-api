@@ -58,7 +58,8 @@ class FlywayMigrationIT {
                 new ColumnState("category_id", "character varying", "NO", "NO"),
                 new ColumnState("day", "date", "NO", "NO"),
                 new ColumnState("deleted", "boolean", "NO", "NO"),
-                new ColumnState("updated_at", "bigint", "NO", "NO")
+                new ColumnState("updated_at", "bigint", "NO", "NO"),
+                new ColumnState("client_updated_at", "bigint", "YES", "NO")
         );
         assertThat(readUserColumns(databaseName)).containsExactly(
                 new ColumnState("id", "bigint", "NO", "YES"),

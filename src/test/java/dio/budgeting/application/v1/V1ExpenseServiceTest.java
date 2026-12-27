@@ -1,5 +1,7 @@
 package dio.budgeting.application.v1;
 
+import dio.budgeting.application.TransactionService;
+import dio.budgeting.application.input.PersistTransactionInput;
 import dio.budgeting.application.port.out.TransactionRunner;
 import dio.budgeting.domain.Category;
 import dio.budgeting.domain.Currency;
@@ -79,7 +81,7 @@ class V1ExpenseServiceTest {
     }
 
     @Test
-    void shouldTreatRepeatedClampedFuturePutAsIdenticalWhenClockAdvances() {
+    void shouldTreatRepeatedClampedFuturePutAsIdenticalWhenClockAdvancesPastSkew() {
         var txRepo = new InMemoryTransactionRepository();
         var logRepo = new InMemoryChangeLogRepository();
         var userRepo = new LockingUserRepository();
@@ -87,7 +89,7 @@ class V1ExpenseServiceTest {
         var service = new V1ExpenseService(txRepo, logRepo, userRepo, new DirectTransactionRunner(), clock);
 
         UUID id = UUID.randomUUID();
-        long futureUpdatedAt = FIXED_NOW.plusSeconds(600).toEpochMilli();
+        long futureUpdatedAt = FIXED_NOW.plusSeconds(2).toEpochMilli();
         V1Expense originalRequest = new V1Expense(
                 id, "Coffee", 1500L, Currency.ARS, "comida", LocalDate.of(2026, 3, 20), false, futureUpdatedAt
         );
@@ -96,13 +98,22 @@ class V1ExpenseServiceTest {
         assertThat(first.updatedAt()).isEqualTo(FIXED_NOW.toEpochMilli());
         assertThat(logRepo.entries).isEmpty();
 
-        // Advance server clock while phone updatedAt is still in the future
-        Instant t2 = FIXED_NOW.plusSeconds(5);
-        clock.set(t2);
+        // Retry while phone updatedAt is still in the future
+        clock.set(FIXED_NOW.plusSeconds(1));
+        V1Expense beforeSkew = service.put(1L, originalRequest);
+        assertThat(beforeSkew).isEqualTo(first);
+        assertThat(logRepo.entries).isEmpty();
 
-        // Resend identical body -> changes nothing, logs nothing, returns stored record
-        V1Expense repeated = service.put(1L, originalRequest);
-        assertThat(repeated).isEqualTo(first);
+        // Retry when server clock equals the original phone updatedAt
+        clock.set(FIXED_NOW.plusSeconds(2));
+        V1Expense atSkew = service.put(1L, originalRequest);
+        assertThat(atSkew).isEqualTo(first);
+        assertThat(logRepo.entries).isEmpty();
+
+        // Retry after server clock passes the original phone updatedAt
+        clock.set(FIXED_NOW.plusSeconds(5));
+        V1Expense afterSkew = service.put(1L, originalRequest);
+        assertThat(afterSkew).isEqualTo(first);
         assertThat(txRepo.findByOwnerIdAndExternalId(1L, id).orElseThrow().getUpdatedAt())
                 .isEqualTo(FIXED_NOW.toEpochMilli());
         assertThat(logRepo.entries).isEmpty();
@@ -110,14 +121,101 @@ class V1ExpenseServiceTest {
         // Different content with future updatedAt still follows 5, 4, 3, 6
         Instant t3 = FIXED_NOW.plusSeconds(10);
         clock.set(t3);
+        long laterFuture = t3.plusSeconds(60).toEpochMilli();
         V1Expense changed = service.put(1L, new V1Expense(
-                id, "Coffee & cake", 2500L, Currency.ARS, "comida", LocalDate.of(2026, 3, 20), false, futureUpdatedAt
+                id, "Coffee & cake", 2500L, Currency.ARS, "comida", LocalDate.of(2026, 3, 20), false, laterFuture
         ));
         assertThat(changed.description()).isEqualTo("Coffee & cake");
         assertThat(changed.updatedAt()).isEqualTo(t3.toEpochMilli());
         assertThat(logRepo.entries).hasSize(1);
         assertThat(logRepo.entries.getFirst().outcome()).isEqualTo("replaced");
         assertThat(logRepo.entries.getFirst().description()).isEqualTo("Coffee");
+    }
+
+    @Test
+    void shouldStoreOriginalUpdatedAtForNewTombstoneSoRetryAfterClockPassesIsIdempotent() {
+        var txRepo = new InMemoryTransactionRepository();
+        var logRepo = new InMemoryChangeLogRepository();
+        var userRepo = new LockingUserRepository();
+        var clock = new MutableClock(FIXED_NOW);
+        var service = new V1ExpenseService(txRepo, logRepo, userRepo, new DirectTransactionRunner(), clock);
+
+        UUID id = UUID.randomUUID();
+        long futureUpdatedAt = FIXED_NOW.plusSeconds(2).toEpochMilli();
+        V1Expense tombstone = new V1Expense(
+                id, "Gone", 1000L, Currency.ARS, "comida", LocalDate.of(2026, 3, 20), true, futureUpdatedAt
+        );
+
+        V1Expense created = service.put(1L, tombstone);
+        assertThat(created.deleted()).isTrue();
+        assertThat(created.updatedAt()).isEqualTo(FIXED_NOW.toEpochMilli());
+        assertThat(logRepo.entries).isEmpty();
+
+        clock.set(FIXED_NOW.plusSeconds(5));
+        V1Expense retried = service.put(1L, tombstone);
+        assertThat(retried).isEqualTo(created);
+        assertThat(logRepo.entries).isEmpty();
+    }
+
+    @Test
+    void shouldApplyNewerSameContentSaveFromFastClockSoIntermediateEditLoses() {
+        var txRepo = new InMemoryTransactionRepository();
+        var logRepo = new InMemoryChangeLogRepository();
+        var userRepo = new LockingUserRepository();
+        var clock = new MutableClock(FIXED_NOW);
+        var service = new V1ExpenseService(txRepo, logRepo, userRepo, new DirectTransactionRunner(), clock);
+
+        UUID id = UUID.randomUUID();
+        long now = FIXED_NOW.toEpochMilli();
+        LocalDate day = LocalDate.of(2026, 3, 20);
+
+        service.put(1L, new V1Expense(id, "A", 100L, Currency.ARS, "comida", day, false, now - 60_000));
+        V1Expense reasserted = service.put(1L, new V1Expense(id, "A", 100L, Currency.ARS, "comida", day, false, now + 600_000));
+        assertThat(reasserted.updatedAt()).isEqualTo(now);
+        assertThat(logRepo.entries).hasSize(1);
+        assertThat(logRepo.entries.getFirst().outcome()).isEqualTo("replaced");
+
+        clock.set(FIXED_NOW.plusSeconds(5));
+        V1Expense intermediate = service.put(1L, new V1Expense(id, "OLDER", 100L, Currency.ARS, "comida", day, false, now - 30_000));
+        assertThat(intermediate.description()).isEqualTo("A");
+        assertThat(txRepo.findByOwnerIdAndExternalId(1L, id).orElseThrow().getDescription()).isEqualTo("A");
+        assertThat(logRepo.entries).hasSize(2);
+        assertThat(logRepo.entries.get(1).outcome()).isEqualTo("discarded");
+    }
+
+    @Test
+    void shouldNotTreatAppRetryAsRepeatAfterWebEditClearsOriginalUpdatedAt() {
+        var txRepo = new InMemoryTransactionRepository();
+        var logRepo = new InMemoryChangeLogRepository();
+        var userRepo = new LockingUserRepository();
+        var clock = new MutableClock(FIXED_NOW);
+        var v1Service = new V1ExpenseService(txRepo, logRepo, userRepo, new DirectTransactionRunner(), clock);
+        var webService = new TransactionService(
+                txRepo, () -> 1L, userRepo, new DirectTransactionRunner(), clock
+        );
+
+        UUID id = UUID.randomUUID();
+        long futureUpdatedAt = FIXED_NOW.plusSeconds(2).toEpochMilli();
+        LocalDate day = LocalDate.of(2026, 3, 20);
+        V1Expense originalRequest = new V1Expense(id, "Coffee", 1500L, Currency.ARS, "comida", day, false, futureUpdatedAt);
+
+        v1Service.put(1L, originalRequest);
+        Transaction storedAfterApp = txRepo.findByOwnerIdAndExternalId(1L, id).orElseThrow();
+
+        // Web edits the same expense at t+5s with the same visible content -> updatedAt becomes t+5s, original clientUpdatedAt cleared
+        clock.set(FIXED_NOW.plusSeconds(5));
+        webService.update(
+                storedAfterApp.getId().id(),
+                new PersistTransactionInput("Coffee", 1500L, Category.COMIDA, null)
+        );
+        assertThat(txRepo.findByOwnerIdAndExternalId(1L, id).orElseThrow().getClientUpdatedAt()).isNull();
+
+        // App retries original PUT (updatedAt = t+2s < stored t+5s) -> must NOT be treated as an idempotent repeat; it loses and is logged as discarded
+        V1Expense retried = v1Service.put(1L, originalRequest);
+        assertThat(retried.updatedAt()).isEqualTo(FIXED_NOW.plusSeconds(5).toEpochMilli());
+        assertThat(logRepo.entries).hasSize(1);
+        assertThat(logRepo.entries.getFirst().outcome()).isEqualTo("discarded");
+        assertThat(logRepo.entries.getFirst().updatedAt()).isEqualTo(futureUpdatedAt);
     }
 
     @Test
@@ -257,7 +355,8 @@ class V1ExpenseServiceTest {
                     tx.getCategoryId(),
                     tx.getDay(),
                     tx.isDeleted(),
-                    tx.getUpdatedAt()
+                    tx.getUpdatedAt(),
+                    tx.getClientUpdatedAt()
             );
             byOwnerAndExternalId.put(key(tx.getOwnerId(), tx.getExternalId()), persisted);
             return persisted;
@@ -265,7 +364,9 @@ class V1ExpenseServiceTest {
 
         @Override
         public Optional<Transaction> findByIdAndOwnerId(TransactionId id, Long ownerId) {
-            return Optional.empty();
+            return byOwnerAndExternalId.values().stream()
+                    .filter(tx -> tx.getId().equals(id) && tx.getOwnerId().equals(ownerId))
+                    .findFirst();
         }
 
         @Override

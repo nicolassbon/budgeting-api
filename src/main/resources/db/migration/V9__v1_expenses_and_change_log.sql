@@ -4,7 +4,8 @@ ALTER TABLE public.transaction_entity
     ADD COLUMN category_id VARCHAR(64),
     ADD COLUMN day DATE,
     ADD COLUMN deleted BOOLEAN NOT NULL DEFAULT FALSE,
-    ADD COLUMN updated_at BIGINT;
+    ADD COLUMN updated_at BIGINT,
+    ADD COLUMN client_updated_at BIGINT;
 
 UPDATE public.transaction_entity
 SET external_id = gen_random_uuid(),
