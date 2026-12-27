@@ -1,5 +1,7 @@
 package dio.budgeting.application.auth;
 
+import dio.budgeting.application.port.out.PasswordHasher;
+import dio.budgeting.application.port.out.TransactionRunner;
 import dio.budgeting.domain.user.User;
 import dio.budgeting.domain.user.UserRepository;
 import dio.budgeting.domain.user.UserRole;
@@ -7,17 +9,31 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AuthServiceTest {
 
+    private static final PasswordHasher NO_OP_HASHER = raw -> "hashed:" + raw;
+    private static final TransactionRunner DIRECT_RUNNER = new TransactionRunner() {
+        @Override
+        public <T> T execute(Supplier<T> action) {
+            return action.get();
+        }
+
+        @Override
+        public <T> T executeReadOnly(Supplier<T> action) {
+            return action.get();
+        }
+    };
+
     @Test
     void shouldReadCurrentWeeklyBudgetWithNormalizedEmail() {
         var repository = new FakeUserRepository();
         repository.userToFind = Optional.of(userWithBudget(new BigDecimal("12500.50")));
-        var service = new AuthService(repository, null, null);
+        var service = new AuthService(repository, NO_OP_HASHER, DIRECT_RUNNER);
 
         BigDecimal amount = service.currentWeeklyBudget(" User@Example.COM ");
 
@@ -29,7 +45,7 @@ class AuthServiceTest {
     void shouldReturnNullWhenCurrentWeeklyBudgetIsUnset() {
         var repository = new FakeUserRepository();
         repository.userToFind = Optional.of(userWithBudget(null));
-        var service = new AuthService(repository, null, null);
+        var service = new AuthService(repository, NO_OP_HASHER, DIRECT_RUNNER);
 
         BigDecimal amount = service.currentWeeklyBudget("user@example.com");
 
@@ -40,7 +56,7 @@ class AuthServiceTest {
     void shouldUpdateWeeklyBudgetAndSaveExistingUser() {
         var repository = new FakeUserRepository();
         repository.userToFind = Optional.of(userWithBudget(null));
-        var service = new AuthService(repository, null, null);
+        var service = new AuthService(repository, NO_OP_HASHER, DIRECT_RUNNER);
 
         BigDecimal amount = service.updateWeeklyBudget("USER@example.com", new BigDecimal("900.75"));
 
@@ -57,7 +73,7 @@ class AuthServiceTest {
     void shouldPersistNullWhenClearingWeeklyBudget() {
         var repository = new FakeUserRepository();
         repository.userToFind = Optional.of(userWithBudget(new BigDecimal("400.00")));
-        var service = new AuthService(repository, null, null);
+        var service = new AuthService(repository, NO_OP_HASHER, DIRECT_RUNNER);
 
         BigDecimal amount = service.updateWeeklyBudget("user@example.com", null);
 
@@ -69,7 +85,7 @@ class AuthServiceTest {
     void shouldFailWhenAuthenticatedUserCannotBeFound() {
         var repository = new FakeUserRepository();
         repository.userToFind = Optional.empty();
-        var service = new AuthService(repository, null, null);
+        var service = new AuthService(repository, NO_OP_HASHER, DIRECT_RUNNER);
 
         assertThatThrownBy(() -> service.currentWeeklyBudget("missing@example.com"))
                 .isInstanceOf(IllegalStateException.class)

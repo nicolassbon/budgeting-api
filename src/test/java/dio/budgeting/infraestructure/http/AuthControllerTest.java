@@ -2,7 +2,7 @@ package dio.budgeting.infraestructure.http;
 
 import dio.budgeting.BudgetingApplication;
 import dio.budgeting.application.auth.PasswordResetEmail;
-import dio.budgeting.application.auth.PasswordResetMailSender;
+import dio.budgeting.application.port.out.PasswordResetMailSender;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

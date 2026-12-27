@@ -1,7 +1,7 @@
 package dio.budgeting.infraestructure.email;
 
 import dio.budgeting.application.auth.PasswordResetEmail;
-import dio.budgeting.application.auth.PasswordResetMailSender;
+import dio.budgeting.application.port.out.PasswordResetMailSender;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
