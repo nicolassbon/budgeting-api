@@ -13,6 +13,7 @@ One task is one branch and one pull request, in this order.
 
 ## Next
 
+- Fewer database round trips in a full `POST /v1/sync` batch: 500 new records take about 1,500 statements while that person's writes wait. JDBC batching is the first option to try.
 - Weekly backup of the database with a GitHub Action. The dump holds personal data, so it is encrypted and never a public artifact.
 - MCP server with Spring AI: add an expense, list expenses, month summary, next charges.
 - Expense draft from text or voice for the app, reusing `POST /transactions/interpret`. Needs a contract change first.
