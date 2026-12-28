@@ -45,7 +45,7 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
         assertThat(readColumns(databaseName)).containsExactly(
                 new ColumnState("id", "bigint", "NO", "YES"),
                 new ColumnState("description", "character varying", "YES", "NO"),
@@ -98,6 +98,19 @@ class FlywayMigrationIT {
                 new ColumnState("updated_at", "bigint", "NO", "NO"),
                 new ColumnState("logged_at", "timestamp with time zone", "NO", "NO")
         );
+        assertThat(readColumns(databaseName, "user_subscription")).containsExactly(
+                new ColumnState("owner_id", "bigint", "NO", "NO"),
+                new ColumnState("id", "uuid", "NO", "NO"),
+                new ColumnState("name", "character varying", "NO", "NO"),
+                new ColumnState("service", "character varying", "NO", "NO"),
+                new ColumnState("account", "character varying", "NO", "NO"),
+                new ColumnState("note", "character varying", "NO", "NO"),
+                new ColumnState("plans", "jsonb", "NO", "NO"),
+                new ColumnState("created", "date", "NO", "NO"),
+                new ColumnState("ended", "boolean", "NO", "NO"),
+                new ColumnState("deleted", "boolean", "NO", "NO"),
+                new ColumnState("updated_at", "bigint", "NO", "NO")
+        );
     }
 
     @Test
@@ -105,7 +118,7 @@ class FlywayMigrationIT {
         String databaseName = createDatabase();
 
         try (ConfigurableApplicationContext ignored = startBudgetingApplication(databaseName)) {
-            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
+            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
         }
 
         assertThatThrownBy(() -> startBudgetingApplication(
@@ -122,7 +135,7 @@ class FlywayMigrationIT {
         String databaseName = createDatabase();
 
         try (ConfigurableApplicationContext ignored = startBudgetingApplication(databaseName)) {
-            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
+            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
         }
 
         assertThatThrownBy(() -> startSchemaValidationApplication(databaseName))
@@ -140,10 +153,10 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
         List<TableRlsState> tables = readPublicTableRlsStates(databaseName);
         assertThat(tables).isNotEmpty();
-        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category", "expense_change_log");
+        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category", "expense_change_log", "user_subscription");
         assertThat(tables).allSatisfy(table -> {
             assertThat(table.rlsEnabled())
                     .as("RLS enabled on public.%s", table.name())
@@ -177,10 +190,10 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
         List<TableRlsState> tables = readPublicTableRlsStates(databaseName);
         assertThat(tables).isNotEmpty();
-        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category", "expense_change_log");
+        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category", "expense_change_log", "user_subscription");
         assertThat(tables).allSatisfy(table -> {
             assertThat(table.rlsEnabled())
                     .as("RLS enabled on public.%s", table.name())
@@ -258,6 +271,8 @@ class FlywayMigrationIT {
                         "INSERT INTO user_category (owner_id, id, name, deleted, updated_at) VALUES (1, 'custom', 'Custom', false, 0)");
                 assertRlsDeniedInsert(restrictedConnection,
                         "INSERT INTO expense_change_log (owner_id, expense_id, outcome, description, amount, currency, category_id, day, deleted, updated_at) VALUES (1, gen_random_uuid(), 'discarded', 'Blocked', 100, 'ARS', 'otros', DATE '2026-03-15', false, 1)");
+                assertRlsDeniedInsert(restrictedConnection,
+                        "INSERT INTO user_subscription (owner_id, id, name, service, account, note, plans, created, ended, deleted, updated_at) VALUES (1, gen_random_uuid(), 'Blocked', '', '', '', '[]'::jsonb, DATE '2026-03-15', false, false, 1)");
                 assertRlsDeniedInsert(restrictedConnection,
                         "INSERT INTO flyway_schema_history (installed_rank, version, description, type, script, installed_by, execution_time, success) VALUES (999, '999', 'blocked', 'SQL', 'V999__blocked.sql', 'rls', 1, true)");
             }
@@ -340,7 +355,7 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
 
         long afterMigrationMs;
         try (Connection connection = openOwnerConnection(databaseName);
