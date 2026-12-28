@@ -43,7 +43,7 @@ public final class V1RecordValidator {
     public static V1Category parseCategory(JsonNode body) {
         requireRecordObject(body);
         String id = validateCategoryId(requireString(body, "id", "id"), "id");
-        String name = requireBoundedString(body, "name", "name", 1, MAX_CATEGORY_NAME_CODE_POINTS);
+        String name = requireBoundedString(body, "name", "name", 1, MAX_CATEGORY_NAME_CODE_POINTS, true);
         boolean deleted = requireBoolean(body, "deleted", "deleted");
         long updatedAt = requireMillis(body, "updatedAt", "updatedAt");
         return new V1Category(id, name, deleted, updatedAt);
@@ -52,11 +52,15 @@ public final class V1RecordValidator {
     public static V1Expense parseExpense(JsonNode body) {
         requireRecordObject(body);
         UUID id = parseStrictUuid(requireString(body, "id", "id"), "id");
-        return parseExpenseAfterId(id, body);
+        return parseExpenseAfterId(id, body, true);
     }
 
     static V1Expense parseExpenseAfterId(UUID id, JsonNode body) {
-        String description = requireBoundedString(body, "description", "description", 1, MAX_DESCRIPTION_CODE_POINTS);
+        return parseExpenseAfterId(id, body, false);
+    }
+
+    private static V1Expense parseExpenseAfterId(UUID id, JsonNode body, boolean rejectUnpairedSurrogates) {
+        String description = requireBoundedString(body, "description", "description", 1, MAX_DESCRIPTION_CODE_POINTS, rejectUnpairedSurrogates);
         long amountCents = requireCents(body, "amountCents", "amountCents");
         Currency currency = parseCurrency(requireString(body, "currency", "currency"), "currency");
         String categoryId = validateCategoryId(requireString(body, "categoryId", "categoryId"), "categoryId");
@@ -69,10 +73,10 @@ public final class V1RecordValidator {
     public static V1Subscription parseSubscription(JsonNode body) {
         requireRecordObject(body);
         UUID id = parseStrictUuid(requireString(body, "id", "id"), "id");
-        String name = requireBoundedString(body, "name", "name", 1, MAX_SUBSCRIPTION_NAME_CODE_POINTS);
-        String service = requireBoundedString(body, "service", "service", 0, MAX_SERVICE_CODE_POINTS);
-        String account = requireBoundedString(body, "account", "account", 0, MAX_ACCOUNT_CODE_POINTS);
-        String note = requireBoundedString(body, "note", "note", 0, MAX_NOTE_CODE_POINTS);
+        String name = requireBoundedString(body, "name", "name", 1, MAX_SUBSCRIPTION_NAME_CODE_POINTS, true);
+        String service = requireBoundedString(body, "service", "service", 0, MAX_SERVICE_CODE_POINTS, true);
+        String account = requireBoundedString(body, "account", "account", 0, MAX_ACCOUNT_CODE_POINTS, true);
+        String note = requireBoundedString(body, "note", "note", 0, MAX_NOTE_CODE_POINTS, true);
         List<SubscriptionPlan> plans = parsePlans(body);
         LocalDate created = parseDay(requireString(body, "created", "created"), "created");
         boolean ended = requireBoolean(body, "ended", "ended");
@@ -144,8 +148,16 @@ public final class V1RecordValidator {
         return value;
     }
 
-    private static String requireBoundedString(JsonNode body, String field, String path, int minCodePoints, int maxCodePoints) {
+    private static String requireBoundedString(JsonNode body,
+                                               String field,
+                                               String path,
+                                               int minCodePoints,
+                                               int maxCodePoints,
+                                               boolean rejectUnpairedSurrogates) {
         String value = requireString(body, field, path);
+        if (rejectUnpairedSurrogates && containsUnpairedSurrogate(value)) {
+            throw new V1ValidationException("Invalid field: " + path);
+        }
         int codePoints = value.codePointCount(0, value.length());
         if (codePoints < minCodePoints || codePoints > maxCodePoints) {
             throw new V1ValidationException("Invalid field: " + path);
@@ -164,7 +176,7 @@ public final class V1RecordValidator {
         return node.longValue();
     }
 
-    private static long requireMillis(JsonNode body, String field, String path) {
+    static long requireMillis(JsonNode body, String field, String path) {
         long value = requireIntegralLong(body, field, path);
         if (value < 0) {
             throw new V1ValidationException("Invalid field: " + path);
@@ -256,5 +268,21 @@ public final class V1RecordValidator {
 
     private static boolean containsNul(String value) {
         return value.indexOf('\u0000') >= 0;
+    }
+
+    private static boolean containsUnpairedSurrogate(String value) {
+        int len = value.length();
+        for (int i = 0; i < len; i++) {
+            char c = value.charAt(i);
+            if (Character.isHighSurrogate(c)) {
+                if (i + 1 >= len || !Character.isLowSurrogate(value.charAt(i + 1))) {
+                    return true;
+                }
+                i++;
+            } else if (Character.isLowSurrogate(c)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

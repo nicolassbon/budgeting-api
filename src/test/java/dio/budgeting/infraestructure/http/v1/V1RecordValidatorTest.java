@@ -349,6 +349,29 @@ class V1RecordValidatorTest {
         assertRejectsPlanField(id, withDouble(validPlanNode("2026-01-01"), "instalments", 6.5), "plans[0].instalments", "6.5");
     }
 
+    @Test
+    void shouldRejectUnpairedUtf16SurrogatesInEveryTextField() {
+        UUID id = UUID.randomUUID();
+        String high = "bad\uD800val";
+        String low = "bad\uDC00val";
+        String reversed = "\uDC00\uD800";
+
+        // Category name
+        assertRejectsCategory(withString(validCategoryNode(), "name", high), "name", "bad");
+        assertRejectsCategory(withString(validCategoryNode(), "name", low), "name", "bad");
+        assertRejectsCategory(withString(validCategoryNode(), "name", reversed), "name", null);
+
+        // Expense description
+        assertRejectsExpense(withString(validExpenseNode(id), "description", high), "description", "bad");
+        assertRejectsExpense(withString(validExpenseNode(id), "description", low), "description", "bad");
+
+        // Subscription text fields
+        assertRejectsSubscription(withString(validSubscriptionNode(id), "name", high), "name", "bad");
+        assertRejectsSubscription(withString(validSubscriptionNode(id), "service", low), "service", "bad");
+        assertRejectsSubscription(withString(validSubscriptionNode(id), "account", high), "account", "bad");
+        assertRejectsSubscription(withString(validSubscriptionNode(id), "note", low), "note", "bad");
+    }
+
     private static void assertRejectsCategory(JsonNode node, String expectedField, String forbiddenValue) {
         var assertion = assertThatThrownBy(() -> V1RecordValidator.parseCategory(node))
                 .isInstanceOf(V1ValidationException.class)

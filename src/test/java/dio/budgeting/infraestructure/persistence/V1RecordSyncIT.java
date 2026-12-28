@@ -50,8 +50,11 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -248,7 +251,7 @@ class V1RecordSyncIT {
 
         Map<String, Object> rowAfterInsert = jdbcTemplate.queryForMap(
                 """
-                SELECT description, amount, category, currency, category_id, day, deleted, updated_at, client_updated_at, revision
+                SELECT description, amount, category, currency, category_id, day, occurred_at, deleted, updated_at, client_updated_at, revision
                 FROM public.transaction_entity
                 WHERE owner_id = ? AND external_id = ?
                 """,
@@ -260,6 +263,8 @@ class V1RecordSyncIT {
         assertThat(rowAfterInsert.get("currency")).isEqualTo("ARS");
         assertThat(rowAfterInsert.get("category_id")).isEqualTo("comida");
         assertThat(rowAfterInsert.get("day").toString()).isEqualTo("2026-03-10");
+        assertThat(((Timestamp) rowAfterInsert.get("occurred_at")).toInstant())
+                .isEqualTo(LocalDate.of(2026, 3, 10).atTime(LocalTime.NOON).atZone(ZoneId.of("America/Argentina/Buenos_Aires")).toInstant());
         assertThat(rowAfterInsert.get("deleted")).isEqualTo(false);
         assertThat(((Number) rowAfterInsert.get("updated_at")).longValue()).isEqualTo(1000L);
         assertThat(((Number) rowAfterInsert.get("client_updated_at")).longValue()).isEqualTo(1000L);
@@ -279,7 +284,7 @@ class V1RecordSyncIT {
 
         Map<String, Object> rowAfterReplace = jdbcTemplate.queryForMap(
                 """
-                SELECT description, amount, category, currency, category_id, day, deleted, updated_at, revision
+                SELECT description, amount, category, currency, category_id, day, occurred_at, deleted, updated_at, revision
                 FROM public.transaction_entity
                 WHERE owner_id = ? AND external_id = ?
                 """,
@@ -288,6 +293,8 @@ class V1RecordSyncIT {
         assertThat(rowAfterReplace.get("description")).isEqualTo("Team Lunch");
         assertThat(rowAfterReplace.get("category")).isEqualTo("OTROS");
         assertThat(rowAfterReplace.get("category_id")).isEqualTo("custom-team");
+        assertThat(((Timestamp) rowAfterReplace.get("occurred_at")).toInstant())
+                .isEqualTo(LocalDate.of(2026, 3, 11).atTime(LocalTime.NOON).atZone(ZoneId.of("America/Argentina/Buenos_Aires")).toInstant());
         long revAfterReplace = ((Number) rowAfterReplace.get("revision")).longValue();
         assertThat(revAfterReplace).isGreaterThan(revAfterInsert);
 

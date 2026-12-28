@@ -212,7 +212,7 @@ public class V1ExpenseService implements V1ExpenseUseCase {
         );
     }
 
-    private static String sanitizeDescription(String raw) {
+    public static String sanitizeDescription(String raw) {
         if (raw == null || raw.isEmpty()) {
             return FALLBACK_DESCRIPTION;
         }

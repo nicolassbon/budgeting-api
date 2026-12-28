@@ -84,7 +84,7 @@ Done when "there is a test per numbered rule in `docs/contract/README.md`, inclu
 
 - [x] T1 Migration V11: revision, backfill and trigger, with tests (S1) - worker, commit "feat: number every change of an owner with a revision"
 - [x] T2 Migration V12, conflict decision, record validation, and storage and log for the three kinds (S2, S3, S4 records) - worker, commit "feat: validate, resolve and log v1 record changes"
-- [ ] T3 `POST /v1/sync` with one test per rule, and docs (S4 envelope, S5, S6, S7, S8) - worker, commit "feat: add POST /v1/sync"
+- [x] T3 `POST /v1/sync` with one test per rule, and docs (S4 envelope, S5, S6, S7, S8) - worker, commit "feat: add POST /v1/sync"
 - [ ] T4 Independent verification, native review if due, pull request - parent
 
 T2 creates `record_change_log`; T3 adds `sync_change` in its own migration, `V13`.
@@ -100,3 +100,5 @@ T2 creates `record_change_log`; T3 adds `sync_change` in its own migration, `V13
 - 2026-12-28, V11 fixes: `lock_timeout` of 10 s, the concurrency test no longer hangs, and a missing owner gives `23503` again (RED `23502`, then GREEN).
 - 2026-12-28, T2: RED 50 of 50 new tests, GREEN; full suite 267 tests, 0 failures, 5 skipped (OpenAI), 1m 59s. Risk: item 1 (V12) and item 3 (shared parsing and mapping of `PUT /v1/expenses`).
 - 2026-12-28, incident: the worker ran `docker compose down -v` after V11 changed under a database that already had it, which erased the user's local development database. Not recoverable. Since then the full suite runs with `COMPOSE_PROJECT_NAME=budgeting-b4`, in a volume of its own. The user's local database has the first V11 applied and needs a reset, with the user's approval, before the next local run.
+- 2026-12-28, native review `review-e2ecb7964cec0ec3` of 485c383 and 78c3803 approved. Advisories: V11 edited in place (R1-001, R3-v11-edited-in-place): the branch was never pushed, so only the local database had the first version. For T3: assert `occurred_at` in the expense sync test, and the cascade of `record_change_log` on owner deletion.
+- 2026-12-28, T3: RED 10 of 17 focused tests, GREEN; full suite 278 tests, 0 failures, 5 skipped (OpenAI), 2m 29s. Parent reran `V1SyncIT`: passed. `V1SyncIT` names contract rules 1 to 9. Sync rejects text with unpaired surrogates; `PUT /v1/expenses` stores it today and was left as it is. Risk: item 1 (V13) and item 4 (syncs of one owner).

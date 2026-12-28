@@ -95,7 +95,7 @@ public class JpaUserSubscriptionRepository implements UserSubscriptionRepository
                 entity.getService(),
                 entity.getAccount(),
                 entity.getNote(),
-                parsePlans(entity.getPlans()),
+                parsePlans(jsonMapper, entity.getPlans()),
                 entity.getCreated(),
                 entity.isEnded(),
                 entity.isDeleted(),
@@ -103,7 +103,7 @@ public class JpaUserSubscriptionRepository implements UserSubscriptionRepository
         );
     }
 
-    private List<SubscriptionPlan> parsePlans(String plansJson) {
+    static List<SubscriptionPlan> parsePlans(JsonMapper jsonMapper, String plansJson) {
         JsonNode root = jsonMapper.readTree(plansJson);
         List<SubscriptionPlan> plans = new ArrayList<>(root.size());
         for (JsonNode node : root) {

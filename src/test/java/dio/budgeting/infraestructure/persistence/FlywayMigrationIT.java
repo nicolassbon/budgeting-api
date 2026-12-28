@@ -48,7 +48,7 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13");
         assertThat(readColumns(databaseName)).containsExactly(
                 new ColumnState("id", "bigint", "NO", "YES"),
                 new ColumnState("description", "character varying", "YES", "NO"),
@@ -135,6 +135,14 @@ class FlywayMigrationIT {
         );
         assertThat(readIndexDefinitions(databaseName, "record_change_log"))
                 .anySatisfy(def -> assertThat(def).contains("(owner_id, kind, record_id, id)"));
+        assertThat(readColumns(databaseName, "sync_change")).containsExactly(
+                new ColumnState("owner_id", "bigint", "NO", "NO"),
+                new ColumnState("change_id", "uuid", "NO", "NO"),
+                new ColumnState("kind", "character varying", "YES", "NO"),
+                new ColumnState("record_id", "character varying", "YES", "NO"),
+                new ColumnState("status", "character varying", "NO", "NO"),
+                new ColumnState("reason", "character varying", "YES", "NO")
+        );
     }
 
     @Test
@@ -142,7 +150,7 @@ class FlywayMigrationIT {
         String databaseName = createDatabase();
 
         try (ConfigurableApplicationContext ignored = startBudgetingApplication(databaseName)) {
-            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
+            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13");
         }
 
         assertThatThrownBy(() -> startBudgetingApplication(
@@ -159,7 +167,7 @@ class FlywayMigrationIT {
         String databaseName = createDatabase();
 
         try (ConfigurableApplicationContext ignored = startBudgetingApplication(databaseName)) {
-            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
+            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13");
         }
 
         assertThatThrownBy(() -> startSchemaValidationApplication(databaseName))
@@ -177,10 +185,10 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13");
         List<TableRlsState> tables = readPublicTableRlsStates(databaseName);
         assertThat(tables).isNotEmpty();
-        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category", "expense_change_log", "user_subscription", "record_change_log");
+        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category", "expense_change_log", "user_subscription", "record_change_log", "sync_change");
         assertThat(tables).allSatisfy(table -> {
             assertThat(table.rlsEnabled())
                     .as("RLS enabled on public.%s", table.name())
@@ -214,10 +222,10 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13");
         List<TableRlsState> tables = readPublicTableRlsStates(databaseName);
         assertThat(tables).isNotEmpty();
-        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category", "expense_change_log", "user_subscription", "record_change_log");
+        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category", "expense_change_log", "user_subscription", "record_change_log", "sync_change");
         assertThat(tables).allSatisfy(table -> {
             assertThat(table.rlsEnabled())
                     .as("RLS enabled on public.%s", table.name())
@@ -300,6 +308,8 @@ class FlywayMigrationIT {
                 assertRlsDeniedInsert(restrictedConnection,
                         "INSERT INTO record_change_log (owner_id, kind, record_id, outcome, record) VALUES (1, 'category', 'comida', 'discarded', '{}'::jsonb)");
                 assertRlsDeniedInsert(restrictedConnection,
+                        "INSERT INTO sync_change (owner_id, change_id, kind, record_id, status, reason) VALUES (1, gen_random_uuid(), 'category', 'comida', 'applied', NULL)");
+                assertRlsDeniedInsert(restrictedConnection,
                         "INSERT INTO flyway_schema_history (installed_rank, version, description, type, script, installed_by, execution_time, success) VALUES (999, '999', 'blocked', 'SQL', 'V999__blocked.sql', 'rls', 1, true)");
             }
         } finally {
@@ -381,7 +391,7 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13");
 
         long afterMigrationMs;
         try (Connection connection = openOwnerConnection(databaseName);
@@ -543,7 +553,7 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13");
 
         try (Connection connection = openOwnerConnection(databaseName);
              Statement statement = connection.createStatement()) {
@@ -607,6 +617,45 @@ class FlywayMigrationIT {
                 assertThat(rs.next()).isTrue();
                 assertThat(rs.getLong("revision")).isEqualTo(0L);
             }
+        }
+    }
+
+    @Test
+    void should_cascadeDeleteRecordChangeLogAndSyncChange_when_ownerIsDeleted() throws SQLException {
+        String databaseName = createDatabase();
+
+        try (ConfigurableApplicationContext context = startBudgetingApplication(databaseName)) {
+            assertThat(context.isActive()).isTrue();
+        }
+
+        try (Connection connection = openOwnerConnection(databaseName);
+             Statement statement = connection.createStatement()) {
+            long ownerId;
+            try (ResultSet rs = statement.executeQuery("""
+                    INSERT INTO public.app_user (email, password, role)
+                    VALUES ('cascade-owner@example.com', 'hash', 'USER')
+                    RETURNING id
+                    """)) {
+                rs.next();
+                ownerId = rs.getLong(1);
+            }
+
+            statement.execute("""
+                    INSERT INTO public.record_change_log (owner_id, kind, record_id, outcome, record)
+                    VALUES (%d, 'category', 'comida', 'discarded', '{"id":"comida"}'::jsonb)
+                    """.formatted(ownerId));
+            statement.execute("""
+                    INSERT INTO public.sync_change (owner_id, change_id, kind, record_id, status, reason)
+                    VALUES (%d, gen_random_uuid(), 'category', 'comida', 'applied', NULL)
+                    """.formatted(ownerId));
+
+            assertThat(countRows(connection, "record_change_log")).isEqualTo(1);
+            assertThat(countRows(connection, "sync_change")).isEqualTo(1);
+
+            statement.execute("DELETE FROM public.app_user WHERE id = " + ownerId);
+
+            assertThat(countRows(connection, "record_change_log")).isZero();
+            assertThat(countRows(connection, "sync_change")).isZero();
         }
     }
 
