@@ -63,3 +63,7 @@ Requirements are quoted from `BACKLOG.md` and the contract. Lines marked (D) are
 
 - L1 (2026-12-28, user, verbatim): "Perfecto entonces, seguimos con B3"
 - 2026-12-28, T1: RED 25/25 unit and 12/12 integration, GREEN; full suite 212 tests, 0 failures, 5 skipped (OpenAI), 1m 30s. `PostgresSslIT` lists the applied migrations by hand and needed V10. Spot check of the calculator, `V1SubscriptionsIT` and `PostgresSslIT` passed. Risk: item 2 (new owner-scoped routes and table with RLS).
+- 2026-12-28, native review `review-a1580d3f20f27c31` of 708b825 approved; one advisory (R3-001, weak plan assertions in the list test).
+- 2026-12-28, independent verification of 708b825: S1-S5 MET, 0 blockers. The calculator matched a separate brute-force implementation on 600,000 random subscriptions. Its test advisories and R3-001 were fixed in `V1SubscriptionsIT`; swapping `from` and `start` now fails. Full suite 212 tests, 0 failures, 5 skipped.
+- For B4: reading trusts the stored `plans`. From the code, a plan without a required field would fail both routes for that owner, so sync must validate plans before storing them.
+- Delivery: one pull request, as `BACKLOG.md` says.

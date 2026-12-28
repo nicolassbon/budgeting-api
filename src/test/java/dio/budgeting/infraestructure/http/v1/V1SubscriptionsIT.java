@@ -249,26 +249,44 @@ class V1SubscriptionsIT {
         assertThat(items.get(2).get("id").asString()).isEqualTo(HIGH_TEXT_UUID.toString());
 
         JsonNode endedItem = items.get(1);
-        assertThat(endedItem.get("name").asString()).isEqualTo("Low ID Ended");
-        assertThat(endedItem.get("service").asString()).isEqualTo("");
-        assertThat(endedItem.get("account").asString()).isEqualTo("Master");
-        assertThat(endedItem.get("note").asString()).isEqualTo("");
-        assertThat(endedItem.get("created").asString()).isEqualTo("2026-02-01");
-        assertThat(endedItem.get("ended").booleanValue()).isTrue();
-        assertThat(endedItem.get("deleted").booleanValue()).isFalse();
-        assertThat(endedItem.get("updatedAt").longValue()).isEqualTo(100L);
-
-        JsonNode plans = endedItem.get("plans");
-        assertThat(plans).hasSize(2);
-        assertThat(plans.get(0).get("from").asString()).isEqualTo("2026-01-01");
-        assertThat(plans.get(0).has("freeEvery")).isTrue();
-        assertThat(plans.get(0).get("freeEvery").isNull()).isTrue();
-        assertThat(plans.get(0).has("instalments")).isTrue();
-        assertThat(plans.get(0).get("instalments").isNull()).isTrue();
-        assertThat(plans.get(1).get("from").asString()).isEqualTo("2026-02-01");
-        assertThat(plans.get(1).get("every").asString()).isEqualTo("year");
-        assertThat(plans.get(1).get("freeEvery").intValue()).isEqualTo(3);
-        assertThat(plans.get(1).get("instalments").intValue()).isEqualTo(12);
+        JsonNode expectedEndedItem = JSON_MAPPER.readTree("""
+                {
+                  "id": "%s",
+                  "name": "Low ID Ended",
+                  "service": "",
+                  "account": "Master",
+                  "note": "",
+                  "plans": [
+                    {
+                      "from": "2026-01-01",
+                      "paused": false,
+                      "amountCents": 10000,
+                      "currency": "ARS",
+                      "every": "month",
+                      "start": "2026-01-10",
+                      "freeEvery": null,
+                      "instalments": null
+                    },
+                    {
+                      "from": "2026-02-01",
+                      "paused": true,
+                      "amountCents": 12000,
+                      "currency": "USD",
+                      "every": "year",
+                      "start": "2026-02-15",
+                      "freeEvery": 3,
+                      "instalments": 12
+                    }
+                  ],
+                  "created": "2026-02-01",
+                  "ended": true,
+                  "deleted": false,
+                  "updatedAt": 100
+                }
+                """.formatted(LOW_TEXT_UUID));
+        assertThat(endedItem).isEqualTo(expectedEndedItem);
+        assertThat(endedItem.get("plans").get(0).has("freeEvery")).isTrue();
+        assertThat(endedItem.get("plans").get(0).has("instalments")).isTrue();
     }
 
     @Test
@@ -306,19 +324,29 @@ class V1SubscriptionsIT {
         String token = tokenFor(UUID.randomUUID(), "range@example.com");
         Long ownerId = provisionAccount(token);
 
-        String planJson = """
-                [{"from":"2026-01-01","paused":false,"amountCents":1000,"currency":"ARS","every":"month","start":"2026-01-10","freeEvery":null,"instalments":null}]
-                """;
-        insertSubscription(ownerId, LOW_TEXT_UUID, "Sub", "", "", "", planJson, LocalDate.of(2026, 1, 1), false, false, 1L);
-
         LocalDate from = LocalDate.of(2026, 1, 1);
-        // 800 days inclusive (from + 799) -> accepted
+        LocalDate maxTo = from.plusDays(799);
+
+        String startEndPlanJson = """
+                [{"from":"%s","paused":false,"amountCents":1000,"currency":"ARS","every":"month","start":"%s","freeEvery":null,"instalments":1}]
+                """.formatted(from, from);
+        String endDayPlanJson = """
+                [{"from":"%s","paused":false,"amountCents":2000,"currency":"ARS","every":"month","start":"%s","freeEvery":null,"instalments":1}]
+                """.formatted(maxTo, maxTo);
+        insertSubscription(ownerId, LOW_TEXT_UUID, "Start Boundary", "", "", "", startEndPlanJson, from, false, false, 1L);
+        insertSubscription(ownerId, HIGH_TEXT_UUID, "End Boundary", "", "", "", endDayPlanJson, from, false, false, 2L);
+
+        // 800 days inclusive (from + 799) -> accepted, both end days included
         mockMvc.perform(get("/v1/subscriptions/charges")
                         .param("from", from.toString())
-                        .param("to", from.plusDays(799).toString())
+                        .param("to", maxTo.toString())
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items.length()").isNumber());
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].day").value(from.toString()))
+                .andExpect(jsonPath("$.items[0].subscriptionId").value(LOW_TEXT_UUID.toString()))
+                .andExpect(jsonPath("$.items[1].day").value(maxTo.toString()))
+                .andExpect(jsonPath("$.items[1].subscriptionId").value(HIGH_TEXT_UUID.toString()));
 
         // 801 days inclusive (from + 800) -> 400 problem+json without repeating input values
         String tooFar = from.plusDays(800).toString();
@@ -339,9 +367,15 @@ class V1SubscriptionsIT {
                         {"items":[]}
                         """, true));
 
-        // Missing or invalid from / to -> 400 problem+json naming field and not repeating value
+        // Missing, empty, repeated, or invalid from / to -> 400 problem+json naming field and not repeating value
         assertBadRequest(get("/v1/subscriptions/charges").param("to", "2026-03-31"), token, "from", null);
         assertBadRequest(get("/v1/subscriptions/charges").param("from", "2026-03-01"), token, "to", null);
+        assertBadRequest(get("/v1/subscriptions/charges").param("from", "").param("to", "2026-03-31"), token, "from", null);
+        assertBadRequest(get("/v1/subscriptions/charges").param("from", "2026-03-01").param("to", ""), token, "to", null);
+        assertBadRequest(get("/v1/subscriptions/charges").param("from", "2026-03-01", "2026-03-02").param("to", "2026-03-31"), token, "from", "2026-03-01");
+        assertBadRequest(get("/v1/subscriptions/charges").param("from", "2026-03-01", "2026-03-02").param("to", "2026-03-31"), token, "from", "2026-03-02");
+        assertBadRequest(get("/v1/subscriptions/charges").param("from", "2026-03-01").param("to", "2026-03-30", "2026-03-31"), token, "to", "2026-03-30");
+        assertBadRequest(get("/v1/subscriptions/charges").param("from", "2026-03-01").param("to", "2026-03-30", "2026-03-31"), token, "to", "2026-03-31");
         assertBadRequest(get("/v1/subscriptions/charges").param("from", "2026-02-30").param("to", "2026-03-31"), token, "from", "2026-02-30");
         assertBadRequest(get("/v1/subscriptions/charges").param("from", "2026-03-01").param("to", "not-a-day"), token, "to", "not-a-day");
         assertBadRequest(get("/v1/subscriptions/charges").param("from", "0000-01-01").param("to", "2026-03-31"), token, "from", "0000-01-01");
@@ -378,6 +412,32 @@ class V1SubscriptionsIT {
                 .andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].name").value("Owner A Sub"))
                 .andExpect(jsonPath("$.items[0].amountCents").value(1000));
+
+        mockMvc.perform(get("/v1/subscriptions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenB))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(LOW_TEXT_UUID.toString()))
+                .andExpect(jsonPath("$.items[0].name").value("Owner B Sub"))
+                .andExpect(jsonPath("$.items[1].id").value(HIGH_TEXT_UUID.toString()))
+                .andExpect(jsonPath("$.items[1].name").value("Owner B Only"))
+                .andExpect(content().string(not(containsString("Owner A Sub"))));
+
+        mockMvc.perform(get("/v1/subscriptions/charges")
+                        .param("from", "2026-01-01")
+                        .param("to", "2026-01-31")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenB))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].subscriptionId").value(LOW_TEXT_UUID.toString()))
+                .andExpect(jsonPath("$.items[0].name").value("Owner B Sub"))
+                .andExpect(jsonPath("$.items[0].amountCents").value(9999))
+                .andExpect(jsonPath("$.items[0].currency").value("USD"))
+                .andExpect(jsonPath("$.items[1].subscriptionId").value(HIGH_TEXT_UUID.toString()))
+                .andExpect(jsonPath("$.items[1].name").value("Owner B Only"))
+                .andExpect(jsonPath("$.items[1].amountCents").value(9999))
+                .andExpect(jsonPath("$.items[1].currency").value("USD"))
+                .andExpect(content().string(not(containsString("Owner A Sub"))));
 
         // No token -> existing 401 problem+json
         mockMvc.perform(get("/v1/subscriptions"))
