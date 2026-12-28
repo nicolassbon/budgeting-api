@@ -247,5 +247,19 @@ class V1AccountServiceTest {
         public List<UserCategory> findByOwnerId(Long ownerId) {
             return allCategories.stream().filter(c -> c.ownerId().equals(ownerId)).toList();
         }
+
+        @Override
+        public Optional<UserCategory> findByOwnerIdAndId(Long ownerId, String id) {
+            return allCategories.stream()
+                    .filter(c -> c.ownerId().equals(ownerId) && c.id().equals(id))
+                    .findFirst();
+        }
+
+        @Override
+        public UserCategory save(UserCategory category) {
+            allCategories.removeIf(c -> c.ownerId().equals(category.ownerId()) && c.id().equals(category.id()));
+            allCategories.add(category);
+            return category;
+        }
     }
 }

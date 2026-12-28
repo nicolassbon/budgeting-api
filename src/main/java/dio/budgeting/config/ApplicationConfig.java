@@ -17,11 +17,13 @@ import dio.budgeting.application.port.out.PasswordResetMailSender;
 import dio.budgeting.application.port.out.TransactionRunner;
 import dio.budgeting.application.v1.V1AccountService;
 import dio.budgeting.application.v1.V1ExpenseService;
+import dio.budgeting.application.v1.V1RecordSyncService;
 import dio.budgeting.application.v1.V1SubscriptionService;
 import dio.budgeting.domain.TransactionRepository;
 import dio.budgeting.domain.category.UserCategoryRepository;
 import dio.budgeting.domain.expense.ExpenseChangeLogRepository;
 import dio.budgeting.domain.subscription.UserSubscriptionRepository;
+import dio.budgeting.domain.sync.RecordChangeLogRepository;
 import dio.budgeting.domain.user.PasswordResetTokenRepository;
 import dio.budgeting.domain.user.UserRepository;
 import org.springframework.context.annotation.Bean;
@@ -106,5 +108,22 @@ public class ApplicationConfig {
     V1SubscriptionUseCase v1SubscriptionUseCase(UserSubscriptionRepository userSubscriptionRepository,
                                                 TransactionRunner transactionRunner) {
         return new V1SubscriptionService(userSubscriptionRepository, transactionRunner);
+    }
+
+    @Bean
+    V1RecordSyncService v1RecordSyncService(UserCategoryRepository userCategoryRepository,
+                                            TransactionRepository transactionRepository,
+                                            UserSubscriptionRepository userSubscriptionRepository,
+                                            ExpenseChangeLogRepository expenseChangeLogRepository,
+                                            RecordChangeLogRepository recordChangeLogRepository,
+                                            Clock clock) {
+        return new V1RecordSyncService(
+                userCategoryRepository,
+                transactionRepository,
+                userSubscriptionRepository,
+                expenseChangeLogRepository,
+                recordChangeLogRepository,
+                clock
+        );
     }
 }

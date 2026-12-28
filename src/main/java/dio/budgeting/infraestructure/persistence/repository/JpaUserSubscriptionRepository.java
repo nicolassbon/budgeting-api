@@ -6,13 +6,18 @@ import dio.budgeting.domain.subscription.SubscriptionPlan;
 import dio.budgeting.domain.subscription.UserSubscriptionRepository;
 import dio.budgeting.domain.subscription.V1Subscription;
 import dio.budgeting.infraestructure.persistence.entity.UserSubscriptionEntity;
+import dio.budgeting.infraestructure.persistence.entity.UserSubscriptionId;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 
 @Repository
 public class JpaUserSubscriptionRepository implements UserSubscriptionRepository {
@@ -31,6 +36,56 @@ public class JpaUserSubscriptionRepository implements UserSubscriptionRepository
         return repository.findByOwnerIdAndDeletedFalse(ownerId).stream()
                 .map(this::toDomain)
                 .toList();
+    }
+
+    @Override
+    public Optional<V1Subscription> findByOwnerIdAndId(Long ownerId, UUID id) {
+        return repository.findById(new UserSubscriptionId(ownerId, id))
+                .map(this::toDomain);
+    }
+
+    @Override
+    public V1Subscription save(Long ownerId, V1Subscription subscription) {
+        String plansJson = jsonMapper.writeValueAsString(toPlansJsonNode(jsonMapper, subscription.plans()));
+        UserSubscriptionEntity entity = new UserSubscriptionEntity(
+                ownerId,
+                subscription.id(),
+                subscription.name(),
+                subscription.service(),
+                subscription.account(),
+                subscription.note(),
+                plansJson,
+                subscription.created(),
+                subscription.ended(),
+                subscription.deleted(),
+                subscription.updatedAt()
+        );
+        return toDomain(repository.save(entity));
+    }
+
+    static ArrayNode toPlansJsonNode(JsonMapper jsonMapper, List<SubscriptionPlan> plans) {
+        ArrayNode array = jsonMapper.createArrayNode();
+        for (SubscriptionPlan plan : plans) {
+            ObjectNode node = jsonMapper.createObjectNode();
+            node.put("from", plan.from().toString());
+            node.put("paused", plan.paused());
+            node.put("amountCents", plan.amountCents());
+            node.put("currency", plan.currency().name());
+            node.put("every", plan.every().wireValue());
+            node.put("start", plan.start().toString());
+            if (plan.freeEvery() == null) {
+                node.putNull("freeEvery");
+            } else {
+                node.put("freeEvery", plan.freeEvery());
+            }
+            if (plan.instalments() == null) {
+                node.putNull("instalments");
+            } else {
+                node.put("instalments", plan.instalments());
+            }
+            array.add(node);
+        }
+        return array;
     }
 
     private V1Subscription toDomain(UserSubscriptionEntity entity) {

@@ -3,9 +3,11 @@ package dio.budgeting.infraestructure.persistence.repository;
 import dio.budgeting.domain.category.UserCategory;
 import dio.budgeting.domain.category.UserCategoryRepository;
 import dio.budgeting.infraestructure.persistence.entity.UserCategoryEntity;
+import dio.budgeting.infraestructure.persistence.entity.UserCategoryId;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public class JpaUserCategoryRepository implements UserCategoryRepository {
@@ -28,5 +30,16 @@ public class JpaUserCategoryRepository implements UserCategoryRepository {
         return repository.findByOwnerId(ownerId).stream()
                 .map(UserCategoryEntity::toDomain)
                 .toList();
+    }
+
+    @Override
+    public Optional<UserCategory> findByOwnerIdAndId(Long ownerId, String id) {
+        return repository.findById(new UserCategoryId(ownerId, id))
+                .map(UserCategoryEntity::toDomain);
+    }
+
+    @Override
+    public UserCategory save(UserCategory category) {
+        return repository.save(UserCategoryEntity.from(category)).toDomain();
     }
 }

@@ -83,7 +83,7 @@ Done when "there is a test per numbered rule in `docs/contract/README.md`, inclu
 ## Tasks
 
 - [x] T1 Migration V11: revision, backfill and trigger, with tests (S1) - worker, commit "feat: number every change of an owner with a revision"
-- [ ] T2 Migration V12, conflict decision, record validation, and storage and log for the three kinds (S2, S3, S4 records) - worker, commit "feat: validate, resolve and log v1 record changes"
+- [x] T2 Migration V12, conflict decision, record validation, and storage and log for the three kinds (S2, S3, S4 records) - worker, commit "feat: validate, resolve and log v1 record changes"
 - [ ] T3 `POST /v1/sync` with one test per rule, and docs (S4 envelope, S5, S6, S7, S8) - worker, commit "feat: add POST /v1/sync"
 - [ ] T4 Independent verification, native review if due, pull request - parent
 
@@ -94,3 +94,9 @@ T2 creates `record_change_log`; T3 adds `sync_change` in its own migration, `V13
 - L1 (2026-12-28, user, verbatim): "Si", answering "¿Arranco con B4?". The proposal: a branch with small commits, starting with the migration and the revision per owner, and independent verification, because it touches concurrency and stored data.
 - 2026-12-28, exploration: every expense write goes through `TransactionRepository.save` and locks the owner with `UserRepository.lockById`; category seeding does not lock; there are no physical deletes; subscriptions have no write path or validation. `FlywayMigrationIT` and `PostgresSslIT` list migration versions by hand.
 - 2026-12-28, T1: RED 10 of 11 focused tests, GREEN; full suite 216 tests, 0 failures, 5 skipped (OpenAI), 1m 32s. Parent reran `RevisionTriggerIT` and `FlywayMigrationIT`: passed. Risk: item 1 (backfill of stored data) and item 4 (owner row lock).
+- 2026-12-28, native review `review-f6fa3ba838c551fb` of 1c1b058 approved. Two advisories, both to fix before T2's commit: R4-001 (V11 waits for table locks without a limit) and R3-concurrency-test-hangs-on-failure (`RevisionTriggerIT`).
+- 2026-12-28, independent verification of 1c1b058: S1 MET. Backfill of 23,500 rows left every other column identical; 16 concurrent writers and a cursor reader missed no row. One regression to fix with the two advisories: a missing owner gives `23502` instead of the foreign key error `23503`.
+- For T3: reading the three tables in separate statements without the owner lock missed 127 rows in the control run, so the page must be read under the lock. Writers that do not lock the owner first can deadlock with those that do.
+- 2026-12-28, V11 fixes: `lock_timeout` of 10 s, the concurrency test no longer hangs, and a missing owner gives `23503` again (RED `23502`, then GREEN).
+- 2026-12-28, T2: RED 50 of 50 new tests, GREEN; full suite 267 tests, 0 failures, 5 skipped (OpenAI), 1m 59s. Risk: item 1 (V12) and item 3 (shared parsing and mapping of `PUT /v1/expenses`).
+- 2026-12-28, incident: the worker ran `docker compose down -v` after V11 changed under a database that already had it, which erased the user's local development database. Not recoverable. Since then the full suite runs with `COMPOSE_PROJECT_NAME=budgeting-b4`, in a volume of its own. The user's local database has the first V11 applied and needs a reset, with the user's approval, before the next local run.

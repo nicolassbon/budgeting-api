@@ -48,7 +48,7 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
         assertThat(readColumns(databaseName)).containsExactly(
                 new ColumnState("id", "bigint", "NO", "YES"),
                 new ColumnState("description", "character varying", "YES", "NO"),
@@ -124,6 +124,17 @@ class FlywayMigrationIT {
                 .anySatisfy(def -> assertThat(def).contains("(owner_id, revision)"));
         assertThat(readIndexDefinitions(databaseName, "user_subscription"))
                 .anySatisfy(def -> assertThat(def).contains("(owner_id, revision)"));
+        assertThat(readColumns(databaseName, "record_change_log")).containsExactly(
+                new ColumnState("id", "bigint", "NO", "YES"),
+                new ColumnState("owner_id", "bigint", "NO", "NO"),
+                new ColumnState("kind", "character varying", "NO", "NO"),
+                new ColumnState("record_id", "character varying", "NO", "NO"),
+                new ColumnState("outcome", "character varying", "NO", "NO"),
+                new ColumnState("record", "jsonb", "NO", "NO"),
+                new ColumnState("logged_at", "timestamp with time zone", "NO", "NO")
+        );
+        assertThat(readIndexDefinitions(databaseName, "record_change_log"))
+                .anySatisfy(def -> assertThat(def).contains("(owner_id, kind, record_id, id)"));
     }
 
     @Test
@@ -131,7 +142,7 @@ class FlywayMigrationIT {
         String databaseName = createDatabase();
 
         try (ConfigurableApplicationContext ignored = startBudgetingApplication(databaseName)) {
-            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
+            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
         }
 
         assertThatThrownBy(() -> startBudgetingApplication(
@@ -148,7 +159,7 @@ class FlywayMigrationIT {
         String databaseName = createDatabase();
 
         try (ConfigurableApplicationContext ignored = startBudgetingApplication(databaseName)) {
-            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
+            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
         }
 
         assertThatThrownBy(() -> startSchemaValidationApplication(databaseName))
@@ -166,10 +177,10 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
         List<TableRlsState> tables = readPublicTableRlsStates(databaseName);
         assertThat(tables).isNotEmpty();
-        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category", "expense_change_log", "user_subscription");
+        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category", "expense_change_log", "user_subscription", "record_change_log");
         assertThat(tables).allSatisfy(table -> {
             assertThat(table.rlsEnabled())
                     .as("RLS enabled on public.%s", table.name())
@@ -203,10 +214,10 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
         List<TableRlsState> tables = readPublicTableRlsStates(databaseName);
         assertThat(tables).isNotEmpty();
-        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category", "expense_change_log", "user_subscription");
+        assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category", "expense_change_log", "user_subscription", "record_change_log");
         assertThat(tables).allSatisfy(table -> {
             assertThat(table.rlsEnabled())
                     .as("RLS enabled on public.%s", table.name())
@@ -286,6 +297,8 @@ class FlywayMigrationIT {
                         "INSERT INTO expense_change_log (owner_id, expense_id, outcome, description, amount, currency, category_id, day, deleted, updated_at) VALUES (1, gen_random_uuid(), 'discarded', 'Blocked', 100, 'ARS', 'otros', DATE '2026-03-15', false, 1)");
                 assertRlsDeniedInsert(restrictedConnection,
                         "INSERT INTO user_subscription (owner_id, id, name, service, account, note, plans, created, ended, deleted, updated_at) VALUES (1, gen_random_uuid(), 'Blocked', '', '', '', '[]'::jsonb, DATE '2026-03-15', false, false, 1)");
+                assertRlsDeniedInsert(restrictedConnection,
+                        "INSERT INTO record_change_log (owner_id, kind, record_id, outcome, record) VALUES (1, 'category', 'comida', 'discarded', '{}'::jsonb)");
                 assertRlsDeniedInsert(restrictedConnection,
                         "INSERT INTO flyway_schema_history (installed_rank, version, description, type, script, installed_by, execution_time, success) VALUES (999, '999', 'blocked', 'SQL', 'V999__blocked.sql', 'rls', 1, true)");
             }
@@ -368,7 +381,7 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
 
         long afterMigrationMs;
         try (Connection connection = openOwnerConnection(databaseName);
@@ -530,7 +543,7 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12");
 
         try (Connection connection = openOwnerConnection(databaseName);
              Statement statement = connection.createStatement()) {
