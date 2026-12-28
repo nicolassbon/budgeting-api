@@ -45,4 +45,5 @@ dependencies {
 
 tasks.named('test') {
     useJUnitPlatform()
+    inputs.file(layout.projectDirectory.file('docs/contract/charge-cases.json'))
 }
