@@ -775,6 +775,92 @@ class V1ExpensesIT {
         assertThat(((Number) lastLog.get("updated_at")).longValue()).isEqualTo(originalFuture);
     }
 
+    @Test
+    void shouldAdvanceRevisionThroughWebAndV1WritesAndPreserveRevisionWhenSavingUser() throws Exception {
+        UUID sub = UUID.randomUUID();
+        String email = "revision-paths@example.com";
+        String token = tokenFor(sub, email);
+
+        // Provision account via /v1/me (seeds default categories, advancing revision)
+        mockMvc.perform(get("/v1/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk());
+
+        User user = userRepository.findBySub(sub).orElseThrow();
+        Long revAfterProvision = jdbcTemplate.queryForObject(
+                "SELECT revision FROM app_user WHERE id = ?", Long.class, user.id());
+        assertThat(revAfterProvision).isNotNull().isGreaterThan(0L);
+
+        // Saving user through JPA repository (e.g. setting password) must not reset revision
+        userRepository.save(new User(user.id(), user.email(), passwordHasher.encode("web-pass"), user.role(), user.weeklyBudgetAmount(), user.sub()));
+        assertThat(jdbcTemplate.queryForObject("SELECT revision FROM app_user WHERE id = ?", Long.class, user.id()))
+                .isEqualTo(revAfterProvision);
+
+        MockHttpSession session = loginWeb(email, "web-pass");
+
+        // Updating weekly budget via HTTP (saves user) must not reset revision
+        mockMvc.perform(put("/auth/me/weekly-budget")
+                        .session(session).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":12500.00}"))
+                .andExpect(status().isOk());
+        assertThat(jdbcTemplate.queryForObject("SELECT revision FROM app_user WHERE id = ?", Long.class, user.id()))
+                .isEqualTo(revAfterProvision);
+
+        // Web POST /transactions moves owner and transaction revision
+        mockMvc.perform(post("/transactions")
+                        .session(session).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"description":"Web coffee","amount":1800,"category":"COMIDA","date":"2026-03-15T12:00:00Z"}
+                                """))
+                .andExpect(status().isCreated());
+
+        Long revAfterWebPost = jdbcTemplate.queryForObject(
+                "SELECT revision FROM app_user WHERE id = ?", Long.class, user.id());
+        Map<String, Object> webTx = jdbcTemplate.queryForMap(
+                "SELECT id, revision FROM transaction_entity WHERE owner_id = ? AND description = 'Web coffee'", user.id());
+        assertThat(revAfterWebPost).isEqualTo(revAfterProvision + 1);
+        assertThat(((Number) webTx.get("revision")).longValue()).isEqualTo(revAfterWebPost);
+
+        // Web PUT /transactions/{id} moves owner and transaction revision
+        Long webTxId = ((Number) webTx.get("id")).longValue();
+        mockMvc.perform(put("/transactions/{id}", webTxId)
+                        .session(session).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"description":"Web coffee edited","amount":2100,"category":"COMIDA"}
+                                """))
+                .andExpect(status().isOk());
+
+        Long revAfterWebPut = jdbcTemplate.queryForObject(
+                "SELECT revision FROM app_user WHERE id = ?", Long.class, user.id());
+        Long webTxRevAfterPut = jdbcTemplate.queryForObject(
+                "SELECT revision FROM transaction_entity WHERE id = ?", Long.class, webTxId);
+        assertThat(revAfterWebPut).isEqualTo(revAfterWebPost + 1);
+        assertThat(webTxRevAfterPut).isEqualTo(revAfterWebPut);
+
+        // App PUT /v1/expenses/{id} moves owner and expense revision
+        UUID v1ExpenseId = UUID.randomUUID();
+        putExpense(token, v1ExpenseId, "App lunch", 3500, "ARS", "comida", "2026-03-15", false, 5000);
+
+        Long revAfterV1Put = jdbcTemplate.queryForObject(
+                "SELECT revision FROM app_user WHERE id = ?", Long.class, user.id());
+        Long v1ExpenseRev = jdbcTemplate.queryForObject(
+                "SELECT revision FROM transaction_entity WHERE owner_id = ? AND external_id = ?",
+                Long.class, user.id(), v1ExpenseId);
+        assertThat(revAfterV1Put).isEqualTo(revAfterWebPut + 1);
+        assertThat(v1ExpenseRev).isEqualTo(revAfterV1Put);
+
+        // Saving user weekly budget again still preserves the advanced revision
+        mockMvc.perform(put("/auth/me/weekly-budget")
+                        .session(session).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":9999.00}"))
+                .andExpect(status().isOk());
+        assertThat(jdbcTemplate.queryForObject("SELECT revision FROM app_user WHERE id = ?", Long.class, user.id()))
+                .isEqualTo(revAfterV1Put);
+    }
+
     private void putExpense(String token, UUID id, String desc, long amountCents, String currency,
                             String categoryId, String day, boolean deleted, long updatedAt) throws Exception {
         mockMvc.perform(put("/v1/expenses/{id}", id)

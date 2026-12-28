@@ -22,7 +22,10 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,7 +48,7 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
         assertThat(readColumns(databaseName)).containsExactly(
                 new ColumnState("id", "bigint", "NO", "YES"),
                 new ColumnState("description", "character varying", "YES", "NO"),
@@ -59,7 +62,8 @@ class FlywayMigrationIT {
                 new ColumnState("day", "date", "NO", "NO"),
                 new ColumnState("deleted", "boolean", "NO", "NO"),
                 new ColumnState("updated_at", "bigint", "NO", "NO"),
-                new ColumnState("client_updated_at", "bigint", "YES", "NO")
+                new ColumnState("client_updated_at", "bigint", "YES", "NO"),
+                new ColumnState("revision", "bigint", "NO", "NO")
         );
         assertThat(readUserColumns(databaseName)).containsExactly(
                 new ColumnState("id", "bigint", "NO", "YES"),
@@ -67,7 +71,8 @@ class FlywayMigrationIT {
                 new ColumnState("password", "character varying", "NO", "NO"),
                 new ColumnState("role", "character varying", "NO", "NO"),
                 new ColumnState("weekly_budget_amount", "numeric", "YES", "NO"),
-                new ColumnState("sub", "uuid", "YES", "NO")
+                new ColumnState("sub", "uuid", "YES", "NO"),
+                new ColumnState("revision", "bigint", "NO", "NO")
         );
         assertThat(readColumns(databaseName, "password_reset_token")).containsExactly(
                 new ColumnState("id", "bigint", "NO", "YES"),
@@ -82,7 +87,8 @@ class FlywayMigrationIT {
                 new ColumnState("id", "character varying", "NO", "NO"),
                 new ColumnState("name", "character varying", "NO", "NO"),
                 new ColumnState("deleted", "boolean", "NO", "NO"),
-                new ColumnState("updated_at", "bigint", "NO", "NO")
+                new ColumnState("updated_at", "bigint", "NO", "NO"),
+                new ColumnState("revision", "bigint", "NO", "NO")
         );
         assertThat(readColumns(databaseName, "expense_change_log")).containsExactly(
                 new ColumnState("id", "bigint", "NO", "YES"),
@@ -109,8 +115,15 @@ class FlywayMigrationIT {
                 new ColumnState("created", "date", "NO", "NO"),
                 new ColumnState("ended", "boolean", "NO", "NO"),
                 new ColumnState("deleted", "boolean", "NO", "NO"),
-                new ColumnState("updated_at", "bigint", "NO", "NO")
+                new ColumnState("updated_at", "bigint", "NO", "NO"),
+                new ColumnState("revision", "bigint", "NO", "NO")
         );
+        assertThat(readIndexDefinitions(databaseName, "user_category"))
+                .anySatisfy(def -> assertThat(def).contains("(owner_id, revision)"));
+        assertThat(readIndexDefinitions(databaseName, "transaction_entity"))
+                .anySatisfy(def -> assertThat(def).contains("(owner_id, revision)"));
+        assertThat(readIndexDefinitions(databaseName, "user_subscription"))
+                .anySatisfy(def -> assertThat(def).contains("(owner_id, revision)"));
     }
 
     @Test
@@ -118,7 +131,7 @@ class FlywayMigrationIT {
         String databaseName = createDatabase();
 
         try (ConfigurableApplicationContext ignored = startBudgetingApplication(databaseName)) {
-            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
+            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
         }
 
         assertThatThrownBy(() -> startBudgetingApplication(
@@ -135,7 +148,7 @@ class FlywayMigrationIT {
         String databaseName = createDatabase();
 
         try (ConfigurableApplicationContext ignored = startBudgetingApplication(databaseName)) {
-            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
+            assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
         }
 
         assertThatThrownBy(() -> startSchemaValidationApplication(databaseName))
@@ -153,7 +166,7 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
         List<TableRlsState> tables = readPublicTableRlsStates(databaseName);
         assertThat(tables).isNotEmpty();
         assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category", "expense_change_log", "user_subscription");
@@ -190,7 +203,7 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
         List<TableRlsState> tables = readPublicTableRlsStates(databaseName);
         assertThat(tables).isNotEmpty();
         assertThat(tables).extracting(TableRlsState::name).contains("flyway_schema_history", "user_category", "expense_change_log", "user_subscription");
@@ -355,7 +368,7 @@ class FlywayMigrationIT {
             assertThat(context.isActive()).isTrue();
         }
 
-        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
 
         long afterMigrationMs;
         try (Connection connection = openOwnerConnection(databaseName);
@@ -412,6 +425,174 @@ class FlywayMigrationIT {
                 assertThat(rs.getLong("updated_at")).isBetween(beforeMigrationMs, afterMigrationMs);
 
                 assertThat(rs.next()).isFalse();
+            }
+        }
+    }
+
+    @Test
+    void should_migrateFromV10WithExistingData_andBackfillRevisionsPerOwnerWithoutChangingOtherColumns() throws SQLException {
+        String databaseName = createDatabase();
+
+        Flyway.configure()
+                .dataSource(databaseUrl(databaseName), POSTGRESQL.getUsername(), POSTGRESQL.getPassword())
+                .locations("classpath:db/migration")
+                .target("10")
+                .load()
+                .migrate();
+
+        long ownerA;
+        long ownerB;
+        long ownerEmpty;
+        long ownerlessTxId;
+        UUID subA1 = UUID.randomUUID();
+        UUID subA2 = UUID.randomUUID();
+        UUID subB1 = UUID.randomUUID();
+
+        List<String> usersBefore;
+        List<String> categoriesBefore;
+        List<String> transactionsBefore;
+        List<String> subscriptionsBefore;
+
+        try (Connection connection = openOwnerConnection(databaseName);
+             Statement statement = connection.createStatement()) {
+            try (ResultSet rs = statement.executeQuery("""
+                    INSERT INTO public.app_user (email, password, role, weekly_budget_amount)
+                    VALUES ('owner-a@example.com', 'pw-a', 'USER', 15000.50)
+                    RETURNING id
+                    """)) {
+                rs.next();
+                ownerA = rs.getLong(1);
+            }
+            try (ResultSet rs = statement.executeQuery("""
+                    INSERT INTO public.app_user (email, password, role)
+                    VALUES ('owner-b@example.com', 'pw-b', 'USER')
+                    RETURNING id
+                    """)) {
+                rs.next();
+                ownerB = rs.getLong(1);
+            }
+            try (ResultSet rs = statement.executeQuery("""
+                    INSERT INTO public.app_user (email, password, role)
+                    VALUES ('owner-empty@example.com', 'pw-empty', 'USER')
+                    RETURNING id
+                    """)) {
+                rs.next();
+                ownerEmpty = rs.getLong(1);
+            }
+
+            // Categories for Owner A (2) and Owner B (1)
+            statement.execute("""
+                    INSERT INTO public.user_category (owner_id, id, name, deleted, updated_at)
+                    VALUES
+                        (%d, 'comida', 'Comida', false, 1001),
+                        (%d, 'custom-a', 'Custom A', true, 1002),
+                        (%d, 'otros', 'Otros', false, 2001)
+                    """.formatted(ownerA, ownerA, ownerB));
+
+            // Expenses for Owner A (2), Owner B (1), and one without owner
+            statement.execute("""
+                    INSERT INTO public.transaction_entity (description, amount, category, owner_id, occurred_at, currency, category_id, day, deleted, updated_at, client_updated_at)
+                    VALUES
+                        ('A coffee', 1200, 'COMIDA', %d, TIMESTAMPTZ '2026-03-10T12:00:00Z', 'ARS', 'comida', DATE '2026-03-10', false, 1010, 1010),
+                        ('A book', 3400, 'OTROS', %d, TIMESTAMPTZ '2026-03-11T12:00:00Z', 'USD', 'custom-a', DATE '2026-03-11', true, 1020, NULL),
+                        ('B lunch', 2500, 'COMIDA', %d, TIMESTAMPTZ '2026-03-12T12:00:00Z', 'ARS', 'otros', DATE '2026-03-12', false, 2010, 2010)
+                    """.formatted(ownerA, ownerA, ownerB));
+
+            try (ResultSet rs = statement.executeQuery("""
+                    INSERT INTO public.transaction_entity (description, amount, category, owner_id, occurred_at, currency, category_id, day, deleted, updated_at)
+                    VALUES ('Legacy orphan', 900, 'OTROS', NULL, TIMESTAMPTZ '2026-03-01T10:00:00Z', 'ARS', 'otros', DATE '2026-03-01', false, 500)
+                    RETURNING id
+                    """)) {
+                rs.next();
+                ownerlessTxId = rs.getLong(1);
+            }
+
+            // Subscriptions for Owner A (2) and Owner B (1)
+            statement.execute("""
+                    INSERT INTO public.user_subscription (owner_id, id, name, service, account, note, plans, created, ended, deleted, updated_at)
+                    VALUES
+                        (%d, '%s', 'Netflix', 'streaming', 'personal', '4k', '[{"from":"2026-01-01","amountCents":1000,"currency":"ARS","period":"month","freeEvery":null,"instalments":null}]'::jsonb, DATE '2026-01-01', false, false, 1030),
+                        (%d, '%s', 'Spotify', 'music', 'family', '', '[{"from":"2026-02-01","amountCents":500,"currency":"ARS","period":"month","freeEvery":null,"instalments":null}]'::jsonb, DATE '2026-02-01', true, false, 1040),
+                        (%d, '%s', 'Gym', 'fitness', 'local', 'note', '[{"from":"2026-01-15","amountCents":2000,"currency":"ARS","period":"month","freeEvery":null,"instalments":null}]'::jsonb, DATE '2026-01-15', false, true, 2020)
+                    """.formatted(ownerA, subA1, ownerA, subA2, ownerB, subB1));
+
+            usersBefore = snapshotRows(connection,
+                    "SELECT id, email, password, role, weekly_budget_amount, sub FROM public.app_user ORDER BY id");
+            categoriesBefore = snapshotRows(connection,
+                    "SELECT owner_id, id, name, deleted, updated_at FROM public.user_category ORDER BY owner_id, id");
+            transactionsBefore = snapshotRows(connection,
+                    "SELECT id, description, amount, category, owner_id, occurred_at, external_id, currency, category_id, day, deleted, updated_at, client_updated_at FROM public.transaction_entity ORDER BY id");
+            subscriptionsBefore = snapshotRows(connection,
+                    "SELECT owner_id, id, name, service, account, note, plans, created, ended, deleted, updated_at FROM public.user_subscription ORDER BY owner_id, id");
+        }
+
+        try (ConfigurableApplicationContext context = startBudgetingApplication(databaseName)) {
+            assertThat(context.isActive()).isTrue();
+        }
+
+        assertThat(readAppliedVersions(databaseName)).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
+
+        try (Connection connection = openOwnerConnection(databaseName);
+             Statement statement = connection.createStatement()) {
+            // No other column changed in any table
+            assertThat(snapshotRows(connection,
+                    "SELECT id, email, password, role, weekly_budget_amount, sub FROM public.app_user ORDER BY id"))
+                    .isEqualTo(usersBefore);
+            assertThat(snapshotRows(connection,
+                    "SELECT owner_id, id, name, deleted, updated_at FROM public.user_category ORDER BY owner_id, id"))
+                    .isEqualTo(categoriesBefore);
+            assertThat(snapshotRows(connection,
+                    "SELECT id, description, amount, category, owner_id, occurred_at, external_id, currency, category_id, day, deleted, updated_at, client_updated_at FROM public.transaction_entity ORDER BY id"))
+                    .isEqualTo(transactionsBefore);
+            assertThat(snapshotRows(connection,
+                    "SELECT owner_id, id, name, service, account, note, plans, created, ended, deleted, updated_at FROM public.user_subscription ORDER BY owner_id, id"))
+                    .isEqualTo(subscriptionsBefore);
+
+            // Owner counters
+            Map<Long, Long> ownerCounters = new HashMap<>();
+            try (ResultSet rs = statement.executeQuery("SELECT id, revision FROM public.app_user")) {
+                while (rs.next()) {
+                    ownerCounters.put(rs.getLong("id"), rs.getLong("revision"));
+                }
+            }
+
+            // Collect revisions per owner across all three tables
+            Map<Long, List<Long>> revisionsByOwner = new HashMap<>();
+            for (String table : List.of("user_category", "transaction_entity", "user_subscription")) {
+                try (ResultSet rs = statement.executeQuery(
+                        "SELECT owner_id, revision FROM public." + table + " WHERE owner_id IS NOT NULL")) {
+                    while (rs.next()) {
+                        revisionsByOwner
+                                .computeIfAbsent(rs.getLong("owner_id"), ignored -> new ArrayList<>())
+                                .add(rs.getLong("revision"));
+                    }
+                }
+            }
+
+            // Owner A: 6 rows (2 categories + 2 expenses + 2 subscriptions)
+            List<Long> ownerARevisions = revisionsByOwner.get(ownerA);
+            assertThat(ownerARevisions).hasSize(6);
+            assertThat(ownerARevisions).allSatisfy(rev -> assertThat(rev).isGreaterThan(0L));
+            assertThat(new HashSet<>(ownerARevisions)).hasSize(6);
+            long ownerAMax = ownerARevisions.stream().mapToLong(Long::longValue).max().orElseThrow();
+            assertThat(ownerCounters.get(ownerA)).isEqualTo(ownerAMax);
+
+            // Owner B: 3 rows (1 category + 1 expense + 1 subscription)
+            List<Long> ownerBRevisions = revisionsByOwner.get(ownerB);
+            assertThat(ownerBRevisions).hasSize(3);
+            assertThat(ownerBRevisions).allSatisfy(rev -> assertThat(rev).isGreaterThan(0L));
+            assertThat(new HashSet<>(ownerBRevisions)).hasSize(3);
+            long ownerBMax = ownerBRevisions.stream().mapToLong(Long::longValue).max().orElseThrow();
+            assertThat(ownerCounters.get(ownerB)).isEqualTo(ownerBMax);
+
+            // Owner with no rows keeps counter at 0
+            assertThat(ownerCounters.get(ownerEmpty)).isEqualTo(0L);
+
+            // Expense without owner keeps revision 0
+            try (ResultSet rs = statement.executeQuery(
+                    "SELECT revision FROM public.transaction_entity WHERE id = " + ownerlessTxId)) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getLong("revision")).isEqualTo(0L);
             }
         }
     }
@@ -625,6 +806,44 @@ class FlywayMigrationIT {
                     assertThat(sqlException.getSQLState()).isEqualTo("42501");
                     assertThat(sqlException.getMessage()).containsIgnoringCase("row-level security policy");
                 });
+    }
+
+    private static List<String> readIndexDefinitions(String databaseName, String tableName) throws SQLException {
+        List<String> definitions = new ArrayList<>();
+        String query = """
+                SELECT indexdef
+                FROM pg_indexes
+                WHERE schemaname = 'public' AND tablename = '%s'
+                """.formatted(tableName);
+
+        try (Connection connection = openOwnerConnection(databaseName);
+             Statement statement = connection.createStatement();
+             ResultSet resultSet = statement.executeQuery(query)) {
+            while (resultSet.next()) {
+                definitions.add(resultSet.getString("indexdef"));
+            }
+        }
+
+        return definitions;
+    }
+
+    private static List<String> snapshotRows(Connection connection, String query) throws SQLException {
+        List<String> rows = new ArrayList<>();
+        try (Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(query)) {
+            int columnCount = rs.getMetaData().getColumnCount();
+            while (rs.next()) {
+                StringBuilder row = new StringBuilder();
+                for (int i = 1; i <= columnCount; i++) {
+                    if (i > 1) {
+                        row.append('|');
+                    }
+                    row.append(rs.getString(i));
+                }
+                rows.add(row.toString());
+            }
+        }
+        return rows;
     }
 
     private static List<SeededCategory> readSeededCategories(Connection connection) throws SQLException {
