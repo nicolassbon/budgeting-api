@@ -1,3 +1,5 @@
+SET LOCAL lock_timeout = '10s';
+
 ALTER TABLE public.app_user
     ADD COLUMN revision BIGINT NOT NULL DEFAULT 0;
 
@@ -81,6 +83,10 @@ BEGIN
     SET revision = revision + 1
     WHERE id = NEW.owner_id
     RETURNING revision INTO NEW.revision;
+
+    IF NOT FOUND THEN
+        NEW.revision := 0;
+    END IF;
 
     RETURN NEW;
 END;

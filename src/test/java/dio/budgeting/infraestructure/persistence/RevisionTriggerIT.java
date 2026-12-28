@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Testcontainers
 class RevisionTriggerIT {
@@ -112,10 +113,10 @@ class RevisionTriggerIT {
             ownerB = insertUser(setupConn, "conc-b-" + UUID.randomUUID() + "@example.com");
         }
 
-        try (Connection tx1 = openConnection();
-             Connection tx2 = openConnection();
+        try (Connection tx2 = openConnection();
+             ExecutorService executor = Executors.newSingleThreadExecutor();
              Connection observer = openConnection();
-             ExecutorService executor = Executors.newSingleThreadExecutor()) {
+             Connection tx1 = openConnection()) {
             tx1.setAutoCommit(false);
             tx2.setAutoCommit(false);
 
@@ -174,6 +175,134 @@ class RevisionTriggerIT {
             assertThat(readUserRevision(observer, ownerA)).isEqualTo(2L);
             assertThat(readCategoryRevision(observer, ownerA, "tx1-cat")).isEqualTo(1L);
             assertThat(readCategoryRevision(observer, ownerA, "tx2-cat")).isEqualTo(2L);
+        }
+    }
+
+    @Test
+    void should_failWithForeignKeyViolation23503_when_ownerDoesNotExistOnInsertOrUpdate() throws SQLException {
+        long missingOwnerId = 999_999_999L;
+        try (Connection conn = openConnection()) {
+            long validOwner = insertUser(conn, "fk-owner-" + UUID.randomUUID() + "@example.com");
+
+            // INSERT with non-existent owner -> 23503 on all three tables, nothing stored
+            assertSqlState23503(() -> insertCategory(conn, missingOwnerId, "missing-cat", "Ghost", 0L));
+            assertThat(countCategories(conn, missingOwnerId)).isZero();
+
+            assertSqlState23503(() -> insertTransaction(conn, missingOwnerId, "Ghost tx", 0L));
+            assertThat(countTransactions(conn, missingOwnerId)).isZero();
+
+            UUID missingSubId = UUID.randomUUID();
+            assertSqlState23503(() -> insertSubscription(conn, missingOwnerId, missingSubId, "Ghost sub", 0L));
+            assertThat(countSubscriptions(conn, missingOwnerId)).isZero();
+
+            // Seed valid rows under validOwner
+            long catRev = insertCategory(conn, validOwner, "valid-cat", "Real", 0L);
+            long txId = insertTransaction(conn, validOwner, "Real tx", 0L);
+            long txRev = readTransactionRevision(conn, txId);
+            UUID validSubId = UUID.randomUUID();
+            long subRev = insertSubscription(conn, validOwner, validSubId, "Real sub", 0L);
+            long ownerRevBefore = readUserRevision(conn, validOwner);
+
+            // UPDATE changing owner_id to non-existent owner -> 23503 on all three tables, nothing changed
+            assertSqlState23503(() -> updateCategoryOwner(conn, validOwner, "valid-cat", missingOwnerId));
+            assertThat(countCategories(conn, missingOwnerId)).isZero();
+            assertThat(readCategoryRevision(conn, validOwner, "valid-cat")).isEqualTo(catRev);
+
+            assertSqlState23503(() -> updateTransactionOwner(conn, txId, missingOwnerId));
+            assertThat(countTransactions(conn, missingOwnerId)).isZero();
+            assertThat(readTransactionOwner(conn, txId)).isEqualTo(validOwner);
+            assertThat(readTransactionRevision(conn, txId)).isEqualTo(txRev);
+
+            assertSqlState23503(() -> updateSubscriptionOwner(conn, validOwner, validSubId, missingOwnerId));
+            assertThat(countSubscriptions(conn, missingOwnerId)).isZero();
+            assertThat(readSubscriptionRevision(conn, validOwner, validSubId)).isEqualTo(subRev);
+
+            assertThat(readUserRevision(conn, validOwner)).isEqualTo(ownerRevBefore);
+        }
+    }
+
+    @FunctionalInterface
+    private interface SqlAction {
+        void run() throws SQLException;
+    }
+
+    private static void assertSqlState23503(SqlAction action) {
+        assertThatThrownBy(action::run)
+                .isInstanceOf(SQLException.class)
+                .satisfies(ex -> assertThat(((SQLException) ex).getSQLState()).isEqualTo("23503"));
+    }
+
+    private static void updateCategoryOwner(Connection conn, long ownerId, String id, long newOwnerId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE public.user_category SET owner_id = ? WHERE owner_id = ? AND id = ?")) {
+            ps.setLong(1, newOwnerId);
+            ps.setLong(2, ownerId);
+            ps.setString(3, id);
+            ps.executeUpdate();
+        }
+    }
+
+    private static void updateTransactionOwner(Connection conn, long txId, long newOwnerId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE public.transaction_entity SET owner_id = ? WHERE id = ?")) {
+            ps.setLong(1, newOwnerId);
+            ps.setLong(2, txId);
+            ps.executeUpdate();
+        }
+    }
+
+    private static void updateSubscriptionOwner(Connection conn, long ownerId, UUID id, long newOwnerId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "UPDATE public.user_subscription SET owner_id = ? WHERE owner_id = ? AND id = ?")) {
+            ps.setLong(1, newOwnerId);
+            ps.setLong(2, ownerId);
+            ps.setObject(3, id);
+            ps.executeUpdate();
+        }
+    }
+
+    private static int countTransactions(Connection conn, long ownerId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT count(*) FROM public.transaction_entity WHERE owner_id = ?")) {
+            ps.setLong(1, ownerId);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        }
+    }
+
+    private static long readTransactionOwner(Connection conn, long id) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT owner_id FROM public.transaction_entity WHERE id = ?")) {
+            ps.setLong(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        }
+    }
+
+    private static int countSubscriptions(Connection conn, long ownerId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT count(*) FROM public.user_subscription WHERE owner_id = ?")) {
+            ps.setLong(1, ownerId);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        }
+    }
+
+    private static long readSubscriptionRevision(Connection conn, long ownerId, UUID id) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT revision FROM public.user_subscription WHERE owner_id = ? AND id = ?")) {
+            ps.setLong(1, ownerId);
+            ps.setObject(2, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getLong(1);
+            }
         }
     }
 
