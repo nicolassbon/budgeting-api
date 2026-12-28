@@ -53,7 +53,7 @@ public class V1RecordSyncService {
         V1Category toStore = incoming.withUpdatedAt(clampedUpdatedAt);
 
         if (existingOpt.isEmpty()) {
-            userCategoryRepository.save(toStore.toUserCategory(ownerId));
+            userCategoryRepository.insert(toStore.toUserCategory(ownerId));
             return RecordApplyOutcome.APPLIED;
         }
 
@@ -107,7 +107,7 @@ public class V1RecordSyncService {
         V1Subscription toStore = incoming.withUpdatedAt(clampedUpdatedAt);
 
         if (existingOpt.isEmpty()) {
-            userSubscriptionRepository.save(ownerId, toStore);
+            userSubscriptionRepository.insert(ownerId, toStore);
             return RecordApplyOutcome.APPLIED;
         }
 

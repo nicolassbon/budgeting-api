@@ -3,6 +3,7 @@ package dio.budgeting.infraestructure.persistence.repository;
 import dio.budgeting.domain.sync.SyncChange;
 import dio.budgeting.domain.sync.SyncChangeRepository;
 import dio.budgeting.infraestructure.persistence.entity.SyncChangeEntity;
+import jakarta.persistence.EntityManager;
 import org.springframework.stereotype.Repository;
 
 import java.util.Collection;
@@ -13,9 +14,11 @@ import java.util.UUID;
 public class JpaSyncChangeRepository implements SyncChangeRepository {
 
     private final SyncChangeEntityRepository repository;
+    private final EntityManager entityManager;
 
-    public JpaSyncChangeRepository(SyncChangeEntityRepository repository) {
+    public JpaSyncChangeRepository(SyncChangeEntityRepository repository, EntityManager entityManager) {
         this.repository = repository;
+        this.entityManager = entityManager;
     }
 
     @Override
@@ -33,9 +36,8 @@ public class JpaSyncChangeRepository implements SyncChangeRepository {
         if (changes.isEmpty()) {
             return;
         }
-        List<SyncChangeEntity> entities = changes.stream()
-                .map(SyncChangeEntity::from)
-                .toList();
-        repository.saveAll(entities);
+        for (SyncChange change : changes) {
+            entityManager.persist(SyncChangeEntity.from(change));
+        }
     }
 }

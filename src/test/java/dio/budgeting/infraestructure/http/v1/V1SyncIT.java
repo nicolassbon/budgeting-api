@@ -12,9 +12,15 @@ import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpServer;
 import dio.budgeting.BudgetingApplication;
 import dio.budgeting.application.port.out.PasswordHasher;
+import dio.budgeting.domain.TransactionRepository;
 import dio.budgeting.domain.user.User;
 import dio.budgeting.domain.user.UserRepository;
 import dio.budgeting.domain.user.UserRole;
+import dio.budgeting.infraestructure.persistence.repository.ExpenseChangeLogEntityRepository;
+import dio.budgeting.infraestructure.persistence.repository.RecordChangeLogEntityRepository;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -85,6 +91,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -175,6 +182,18 @@ class V1SyncIT {
 
     @Autowired
     private MutableClock clock;
+
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
+
+    @Autowired
+    private TransactionRepository transactionRepository;
+
+    @Autowired
+    private ExpenseChangeLogEntityRepository expenseChangeLogEntityRepository;
+
+    @Autowired
+    private RecordChangeLogEntityRepository recordChangeLogEntityRepository;
 
     @LocalServerPort
     private int port;
@@ -885,6 +904,260 @@ class V1SyncIT {
         )).isZero();
     }
 
+    @Test
+    void should_insertNewSyncRowsWithoutMergeSelects() throws Exception {
+        UUID sub = UUID.randomUUID();
+        String token = tokenFor(sub, "sql-count@example.com");
+
+        JsonNode initial = postSyncOk(token, 0, List.of());
+        long cursor = initial.get("cursor").asLong();
+
+        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        boolean previousStatsEnabled = statistics.isStatisticsEnabled();
+        statistics.setStatisticsEnabled(true);
+        try {
+            List<ObjectNode> expenseChanges = new ArrayList<>(500);
+            for (int i = 0; i < 500; i++) {
+                expenseChanges.add(changeNode(
+                        UUID.randomUUID(),
+                        "expense",
+                        expenseNode(UUID.randomUUID(), "Exp " + i, 1000L + i, "ARS", "comida", "2026-03-15", false, 1000L + i)
+                ));
+            }
+            statistics.clear();
+            JsonNode expenseResp = postSyncOk(token, cursor, expenseChanges);
+            long expenseStatements = statistics.getPrepareStatementCount();
+            assertThat(expenseResp.get("results").size()).isEqualTo(500);
+            cursor = expenseResp.get("cursor").asLong();
+
+            List<ObjectNode> subscriptionChanges = new ArrayList<>(500);
+            for (int i = 0; i < 500; i++) {
+                subscriptionChanges.add(changeNode(
+                        UUID.randomUUID(),
+                        "subscription",
+                        subscriptionNode(UUID.randomUUID(), "Sub " + i, false, false, 2000L + i)
+                ));
+            }
+            statistics.clear();
+            JsonNode subscriptionResp = postSyncOk(token, cursor, subscriptionChanges);
+            long subscriptionStatements = statistics.getPrepareStatementCount();
+            assertThat(subscriptionResp.get("results").size()).isEqualTo(500);
+
+            assertThat(expenseStatements)
+                    .as("500 new expenses should not run merge SELECTs for sync_change")
+                    .isLessThanOrEqualTo(1520L);
+            assertThat(subscriptionStatements)
+                    .as("500 new subscriptions should not run merge SELECTs for user_subscription or sync_change")
+                    .isLessThanOrEqualTo(1520L);
+
+            // Also verify inserting a new category/subscription and updating it in the same batch works cleanly.
+            UUID sameBatchSubId = UUID.randomUUID();
+            JsonNode sameBatchResp = postSyncOk(token, subscriptionResp.get("cursor").asLong(), List.of(
+                    changeNode(UUID.randomUUID(), "category", categoryNode("same-batch-cat", "First", false, 3000)),
+                    changeNode(UUID.randomUUID(), "category", categoryNode("same-batch-cat", "Updated", false, 4000)),
+                    changeNode(UUID.randomUUID(), "subscription", subscriptionNode(sameBatchSubId, "First Sub", false, false, 3000)),
+                    changeNode(UUID.randomUUID(), "subscription", subscriptionNode(sameBatchSubId, "Updated Sub", false, false, 4000))
+            ));
+            for (JsonNode result : sameBatchResp.get("results")) {
+                assertThat(result.get("status").asString()).isEqualTo("applied");
+            }
+            assertThat(sameBatchResp.get("categories").get(0).get("name").asString()).isEqualTo("Updated");
+            assertThat(sameBatchResp.get("subscriptions").get(0).get("name").asString()).isEqualTo("Updated Sub");
+        } finally {
+            statistics.setStatisticsEnabled(previousStatsEnabled);
+        }
+    }
+
+    @Test
+    void should_preserveHistoricalAndExtremeDaysAcrossSyncAndHttpEndpoints() throws Exception {
+        UUID sub = UUID.randomUUID();
+        String token = tokenFor(sub, "old-days@example.com");
+
+        JsonNode initial = postSyncOk(token, 0, List.of());
+        long cursor = initial.get("cursor").asLong();
+        Long ownerId = findUserIdBySub(sub);
+
+        List<String> days = List.of("0001-01-01", "1000-02-28", "1582-10-10", "1900-01-01", "9999-12-31");
+        Map<String, UUID> expenseIdsByDay = new HashMap<>();
+        Map<String, UUID> subscriptionIdsByDay = new HashMap<>();
+        List<ObjectNode> firstBatch = new ArrayList<>();
+
+        for (String day : days) {
+            UUID expId = UUID.randomUUID();
+            UUID subId = UUID.randomUUID();
+            expenseIdsByDay.put(day, expId);
+            subscriptionIdsByDay.put(day, subId);
+
+            firstBatch.add(changeNode(
+                    UUID.randomUUID(),
+                    "expense",
+                    expenseNode(expId, "Expense " + day, 1500, "ARS", "comida", day, false, 1000)
+            ));
+            firstBatch.add(changeNode(
+                    UUID.randomUUID(),
+                    "subscription",
+                    subscriptionNodeWithCreated(subId, "Sub " + day, day, false, false, 1000)
+            ));
+        }
+
+        JsonNode firstSync = postSyncOk(token, cursor, firstBatch);
+        for (JsonNode result : firstSync.get("results")) {
+            assertThat(result.get("status").asString()).isEqualTo("applied");
+        }
+        cursor = firstSync.get("cursor").asLong();
+
+        Map<UUID, String> syncedExpenseDays = new HashMap<>();
+        for (JsonNode e : firstSync.get("expenses")) {
+            syncedExpenseDays.put(UUID.fromString(e.get("id").asString()), e.get("day").asString());
+        }
+        Map<UUID, String> syncedSubscriptionDays = new HashMap<>();
+        for (JsonNode s : firstSync.get("subscriptions")) {
+            syncedSubscriptionDays.put(UUID.fromString(s.get("id").asString()), s.get("created").asString());
+        }
+
+        for (String day : days) {
+            UUID expId = expenseIdsByDay.get(day);
+            UUID subId = subscriptionIdsByDay.get(day);
+
+            assertThat(syncedExpenseDays.get(expId)).isEqualTo(day);
+            assertThat(syncedSubscriptionDays.get(subId)).isEqualTo(day);
+
+            String dbExpenseDay = jdbcTemplate.queryForObject(
+                    "SELECT to_char(day, 'YYYY-MM-DD') FROM transaction_entity WHERE owner_id = ? AND external_id = ?",
+                    String.class, ownerId, expId
+            );
+            String dbSubscriptionCreated = jdbcTemplate.queryForObject(
+                    "SELECT to_char(created, 'YYYY-MM-DD') FROM user_subscription WHERE owner_id = ? AND id = ?",
+                    String.class, ownerId, subId
+            );
+            assertThat(dbExpenseDay).isEqualTo(day);
+            assertThat(dbSubscriptionCreated).isEqualTo(day);
+
+            MvcResult expGet = mockMvc.perform(get("/v1/expenses")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                            .param("from", day)
+                            .param("to", day))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            JsonNode expGetJson = JSON_MAPPER.readTree(expGet.getResponse().getContentAsString());
+            assertThat(expGetJson.get("items").size()).isEqualTo(1);
+            assertThat(expGetJson.get("items").get(0).get("id").asString()).isEqualTo(expId.toString());
+            assertThat(expGetJson.get("items").get(0).get("day").asString()).isEqualTo(day);
+        }
+
+        MvcResult subsGet = mockMvc.perform(get("/v1/subscriptions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode subsGetJson = JSON_MAPPER.readTree(subsGet.getResponse().getContentAsString());
+        Map<UUID, String> getSubscriptionDays = new HashMap<>();
+        for (JsonNode s : subsGetJson.get("items")) {
+            getSubscriptionDays.put(UUID.fromString(s.get("id").asString()), s.get("created").asString());
+        }
+        for (String day : days) {
+            assertThat(getSubscriptionDays.get(subscriptionIdsByDay.get(day))).isEqualTo(day);
+        }
+
+        mockMvc.perform(get("/v1/subscriptions/charges")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .param("from", "2026-03-01")
+                        .param("to", "2026-03-31"))
+                .andExpect(status().isOk());
+
+        List<ObjectNode> secondBatch = new ArrayList<>();
+        for (String day : days) {
+            secondBatch.add(changeNode(
+                    UUID.randomUUID(),
+                    "expense",
+                    expenseNode(expenseIdsByDay.get(day), "Edited Expense " + day, 2500, "ARS", "comida", day, false, 2000)
+            ));
+            secondBatch.add(changeNode(
+                    UUID.randomUUID(),
+                    "subscription",
+                    subscriptionNodeWithCreated(subscriptionIdsByDay.get(day), "Edited Sub " + day, day, false, false, 2000)
+            ));
+        }
+
+        JsonNode secondSync = postSyncOk(token, cursor, secondBatch);
+        for (JsonNode result : secondSync.get("results")) {
+            assertThat(result.get("status").asString()).isEqualTo("applied");
+        }
+        for (JsonNode e : secondSync.get("expenses")) {
+            UUID id = UUID.fromString(e.get("id").asString());
+            String expectedDay = expenseIdsByDay.entrySet().stream()
+                    .filter(entry -> entry.getValue().equals(id))
+                    .findFirst().orElseThrow().getKey();
+            assertThat(e.get("day").asString()).isEqualTo(expectedDay);
+            assertThat(e.get("description").asString()).isEqualTo("Edited Expense " + expectedDay);
+        }
+        for (JsonNode s : secondSync.get("subscriptions")) {
+            UUID id = UUID.fromString(s.get("id").asString());
+            String expectedDay = subscriptionIdsByDay.entrySet().stream()
+                    .filter(entry -> entry.getValue().equals(id))
+                    .findFirst().orElseThrow().getKey();
+            assertThat(s.get("created").asString()).isEqualTo(expectedDay);
+            assertThat(s.get("name").asString()).isEqualTo("Edited Sub " + expectedDay);
+        }
+    }
+
+    @Test
+    void should_preserveInstantTimestamptzColumnsOnWriteAndRead() throws Exception {
+        Instant expectedLogInstant = Instant.parse("2026-03-15T15:16:17.123456Z");
+        clock.set(expectedLogInstant);
+
+        UUID sub = UUID.randomUUID();
+        String token = tokenFor(sub, "instant-check@example.com");
+
+        JsonNode initial = postSyncOk(token, 0, List.of());
+        long cursor = initial.get("cursor").asLong();
+        Long ownerId = findUserIdBySub(sub);
+
+        UUID expId = UUID.randomUUID();
+        UUID subId = UUID.randomUUID();
+        JsonNode first = postSyncOk(token, cursor, List.of(
+                changeNode(UUID.randomUUID(), "expense", expenseNode(expId, "First", 1000, "ARS", "comida", "2026-03-15", false, 1000)),
+                changeNode(UUID.randomUUID(), "subscription", subscriptionNode(subId, "First Sub", false, false, 1000))
+        ));
+        cursor = first.get("cursor").asLong();
+
+        postSyncOk(token, cursor, List.of(
+                changeNode(UUID.randomUUID(), "expense", expenseNode(expId, "Second", 2000, "ARS", "comida", "2026-03-15", false, 2000)),
+                changeNode(UUID.randomUUID(), "subscription", subscriptionNode(subId, "Second Sub", false, false, 2000))
+        ));
+
+        Instant expectedOccurredAt = Instant.parse("2026-03-15T15:00:00Z");
+        Instant dbOccurredAt = jdbcTemplate.queryForObject(
+                "SELECT occurred_at FROM transaction_entity WHERE owner_id = ? AND external_id = ?",
+                Instant.class, ownerId, expId
+        );
+        Instant dbExpenseLoggedAt = jdbcTemplate.queryForObject(
+                "SELECT logged_at FROM expense_change_log WHERE owner_id = ? AND expense_id = ?",
+                Instant.class, ownerId, expId
+        );
+        Instant dbRecordLoggedAt = jdbcTemplate.queryForObject(
+                "SELECT logged_at FROM record_change_log WHERE owner_id = ? AND record_id = ?",
+                Instant.class, ownerId, subId.toString()
+        );
+
+        assertThat(dbOccurredAt).isEqualTo(expectedOccurredAt);
+        assertThat(dbExpenseLoggedAt).isEqualTo(expectedLogInstant);
+        assertThat(dbRecordLoggedAt).isEqualTo(expectedLogInstant);
+
+        // Also verify Hibernate reads back Instant / TIMESTAMPTZ accurately.
+        assertThat(transactionRepository.findByOwnerIdAndExternalId(ownerId, expId))
+                .isPresent()
+                .get()
+                .satisfies(tx -> assertThat(tx.getOccurredAt()).isEqualTo(expectedOccurredAt));
+        assertThat(expenseChangeLogEntityRepository.findAll())
+                .filteredOn(entry -> ownerId.equals(entry.getOwnerId()) && expId.equals(entry.getExpenseId()))
+                .singleElement()
+                .satisfies(entry -> assertThat(entry.getLoggedAt()).isEqualTo(expectedLogInstant));
+        assertThat(recordChangeLogEntityRepository.findAll())
+                .filteredOn(entry -> ownerId.equals(entry.getOwnerId()) && subId.toString().equals(entry.getRecordId()))
+                .singleElement()
+                .satisfies(entry -> assertThat(entry.getLoggedAt()).isEqualTo(expectedLogInstant));
+    }
+
     // --- Helpers ---
 
     private void waitUntilBlockedBy(int holderPid, int expectedBlockedCount, Duration timeout) throws Exception {
@@ -1044,6 +1317,12 @@ class V1SyncIT {
         node.put("ended", ended);
         node.put("deleted", deleted);
         node.put("updatedAt", updatedAt);
+        return node;
+    }
+
+    private static ObjectNode subscriptionNodeWithCreated(UUID id, String name, String created, boolean ended, boolean deleted, long updatedAt) {
+        ObjectNode node = subscriptionNode(id, name, ended, deleted, updatedAt);
+        node.put("created", created);
         return node;
     }
 

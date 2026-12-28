@@ -11,4 +11,8 @@ public interface UserCategoryRepository {
     Optional<UserCategory> findByOwnerIdAndId(Long ownerId, String id);
 
     UserCategory save(UserCategory category);
+
+    default UserCategory insert(UserCategory category) {
+        return save(category);
+    }
 }

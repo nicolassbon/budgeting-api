@@ -11,7 +11,6 @@ import jakarta.persistence.PersistenceContext;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.sql.Date;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
@@ -72,7 +71,7 @@ public class JpaSyncReadRepository implements SyncReadRepository {
             return List.of();
         }
         List<Object[]> rows = entityManager.createNativeQuery("""
-                        SELECT external_id, description, amount, currency, category_id, day, deleted, updated_at, revision
+                        SELECT external_id, description, amount, currency, category_id, to_char(day, 'YYYY-MM-DD'), deleted, updated_at, revision
                         FROM public.transaction_entity
                         WHERE owner_id = :ownerId
                           AND revision > :cursor
@@ -97,7 +96,7 @@ public class JpaSyncReadRepository implements SyncReadRepository {
             return List.of();
         }
         List<Object[]> rows = entityManager.createNativeQuery("""
-                        SELECT id, name, service, account, note, plans::text, created, ended, deleted, updated_at, revision
+                        SELECT id, name, service, account, note, plans::text, to_char(created, 'YYYY-MM-DD'), ended, deleted, updated_at, revision
                         FROM public.user_subscription
                         WHERE owner_id = :ownerId
                           AND revision > :cursor
@@ -137,7 +136,7 @@ public class JpaSyncReadRepository implements SyncReadRepository {
             return List.of();
         }
         List<Object[]> rows = entityManager.createNativeQuery("""
-                        SELECT external_id, description, amount, currency, category_id, day, deleted, updated_at, revision
+                        SELECT external_id, description, amount, currency, category_id, to_char(day, 'YYYY-MM-DD'), deleted, updated_at, revision
                         FROM public.transaction_entity
                         WHERE owner_id = :ownerId
                           AND external_id IN (:ids)
@@ -160,7 +159,7 @@ public class JpaSyncReadRepository implements SyncReadRepository {
             return List.of();
         }
         List<Object[]> rows = entityManager.createNativeQuery("""
-                        SELECT id, name, service, account, note, plans::text, created, ended, deleted, updated_at, revision
+                        SELECT id, name, service, account, note, plans::text, to_char(created, 'YYYY-MM-DD'), ended, deleted, updated_at, revision
                         FROM public.user_subscription
                         WHERE owner_id = :ownerId
                           AND id IN (:ids)
@@ -237,6 +236,6 @@ public class JpaSyncReadRepository implements SyncReadRepository {
         if (value instanceof LocalDate localDate) {
             return localDate;
         }
-        return ((Date) value).toLocalDate();
+        return LocalDate.parse(value.toString());
     }
 }

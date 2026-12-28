@@ -7,6 +7,7 @@ import dio.budgeting.domain.subscription.UserSubscriptionRepository;
 import dio.budgeting.domain.subscription.V1Subscription;
 import dio.budgeting.infraestructure.persistence.entity.UserSubscriptionEntity;
 import dio.budgeting.infraestructure.persistence.entity.UserSubscriptionId;
+import jakarta.persistence.EntityManager;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -23,11 +24,14 @@ import java.util.UUID;
 public class JpaUserSubscriptionRepository implements UserSubscriptionRepository {
 
     private final UserSubscriptionEntityRepository repository;
+    private final EntityManager entityManager;
     private final JsonMapper jsonMapper;
 
     public JpaUserSubscriptionRepository(UserSubscriptionEntityRepository repository,
+                                         EntityManager entityManager,
                                          JsonMapper jsonMapper) {
         this.repository = repository;
+        this.entityManager = entityManager;
         this.jsonMapper = jsonMapper;
     }
 
@@ -46,8 +50,20 @@ public class JpaUserSubscriptionRepository implements UserSubscriptionRepository
 
     @Override
     public V1Subscription save(Long ownerId, V1Subscription subscription) {
+        UserSubscriptionEntity entity = toEntity(ownerId, subscription);
+        return toDomain(repository.save(entity));
+    }
+
+    @Override
+    public V1Subscription insert(Long ownerId, V1Subscription subscription) {
+        UserSubscriptionEntity entity = toEntity(ownerId, subscription);
+        entityManager.persist(entity);
+        return toDomain(entity);
+    }
+
+    private UserSubscriptionEntity toEntity(Long ownerId, V1Subscription subscription) {
         String plansJson = jsonMapper.writeValueAsString(toPlansJsonNode(jsonMapper, subscription.plans()));
-        UserSubscriptionEntity entity = new UserSubscriptionEntity(
+        return new UserSubscriptionEntity(
                 ownerId,
                 subscription.id(),
                 subscription.name(),
@@ -60,7 +76,6 @@ public class JpaUserSubscriptionRepository implements UserSubscriptionRepository
                 subscription.deleted(),
                 subscription.updatedAt()
         );
-        return toDomain(repository.save(entity));
     }
 
     static ArrayNode toPlansJsonNode(JsonMapper jsonMapper, List<SubscriptionPlan> plans) {

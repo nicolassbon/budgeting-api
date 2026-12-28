@@ -10,4 +10,8 @@ public interface UserSubscriptionRepository {
     Optional<V1Subscription> findByOwnerIdAndId(Long ownerId, UUID id);
 
     V1Subscription save(Long ownerId, V1Subscription subscription);
+
+    default V1Subscription insert(Long ownerId, V1Subscription subscription) {
+        return save(ownerId, subscription);
+    }
 }

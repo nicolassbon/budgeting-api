@@ -141,7 +141,8 @@ class FlywayMigrationIT {
                 new ColumnState("kind", "character varying", "YES", "NO"),
                 new ColumnState("record_id", "character varying", "YES", "NO"),
                 new ColumnState("status", "character varying", "NO", "NO"),
-                new ColumnState("reason", "character varying", "YES", "NO")
+                new ColumnState("reason", "character varying", "YES", "NO"),
+                new ColumnState("created_at", "timestamp with time zone", "NO", "NO")
         );
     }
 
