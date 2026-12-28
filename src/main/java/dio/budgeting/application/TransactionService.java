@@ -7,6 +7,7 @@ import dio.budgeting.application.output.TransactionOutput;
 import dio.budgeting.application.port.in.TransactionUseCase;
 import dio.budgeting.application.port.out.AuthenticatedUserProvider;
 import dio.budgeting.application.port.out.TransactionRunner;
+import dio.budgeting.application.v1.V1ExpenseService;
 import dio.budgeting.domain.Category;
 import dio.budgeting.domain.Currency;
 import dio.budgeting.domain.Transaction;
@@ -65,6 +66,7 @@ public class TransactionService implements TransactionUseCase {
     @Override
     public TransactionOutput create(PersistTransactionInput input) {
         Long ownerId = authenticatedUserProvider.requireCurrentUserId();
+        requireValidAmount(input.amount());
         return transactionRunner.execute(() -> {
             if (userRepository != null) {
                 userRepository.lockById(ownerId);
@@ -98,6 +100,7 @@ public class TransactionService implements TransactionUseCase {
     @Override
     public TransactionOutput update(Long transactionId, PersistTransactionInput input) {
         Long ownerId = authenticatedUserProvider.requireCurrentUserId();
+        requireValidAmount(input.amount());
         TransactionId id = new TransactionId(transactionId);
         return transactionRunner.execute(() -> {
             if (userRepository != null) {
@@ -138,6 +141,13 @@ public class TransactionService implements TransactionUseCase {
 
             return TransactionOutput.from(updated);
         });
+    }
+
+    // The phone only receives expenses that fit the /v1 contract, so none can be stored outside it.
+    private static void requireValidAmount(long amountCents) {
+        if (amountCents < V1ExpenseService.MIN_AMOUNT_CENTS || amountCents > V1ExpenseService.MAX_AMOUNT_CENTS) {
+            throw new InvalidTransactionAmountException();
+        }
     }
 
     @Override

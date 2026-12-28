@@ -11,6 +11,8 @@ import dio.budgeting.domain.TransactionHistoryEntry;
 import dio.budgeting.domain.TransactionId;
 import dio.budgeting.domain.TransactionRepository;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -20,6 +22,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class TransactionServiceTest {
 
@@ -112,6 +115,21 @@ class TransactionServiceTest {
 
         assertThat(repository.findById()).isEqualTo(new TransactionId(99L));
         assertThat(repository.findByOwnerId()).isEqualTo(42L);
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {Long.MIN_VALUE, -1L, 0L, 99_999_999_901L, Long.MAX_VALUE})
+    void shouldRejectAmountsOutsideTheV1ContractWithoutSaving(long amount) {
+        var repository = new FakeTransactionRepository();
+        repository.transactionToFind = Optional.of(new Transaction(
+                new TransactionId(10L), "Lunch", 1250L, Category.COMIDA, 42L, Instant.parse("2026-03-05T10:00:00Z")));
+        var service = new TransactionService(repository, () -> 42L);
+        var input = new PersistTransactionInput("Lunch", amount, Category.COMIDA, null);
+
+        assertThatThrownBy(() -> service.create(input)).isInstanceOf(InvalidTransactionAmountException.class);
+        assertThatThrownBy(() -> service.update(10L, input)).isInstanceOf(InvalidTransactionAmountException.class);
+
+        assertThat(repository.savedTransaction()).isNull();
     }
 
     @Test

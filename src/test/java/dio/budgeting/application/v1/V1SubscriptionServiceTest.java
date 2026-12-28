@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -131,6 +132,21 @@ class V1SubscriptionServiceTest {
             return byOwner.getOrDefault(ownerId, List.of()).stream()
                     .filter(sub -> !sub.deleted())
                     .toList();
+        }
+
+        @Override
+        public Optional<V1Subscription> findByOwnerIdAndId(Long ownerId, UUID id) {
+            return byOwner.getOrDefault(ownerId, List.of()).stream()
+                    .filter(sub -> sub.id().equals(id))
+                    .findFirst();
+        }
+
+        @Override
+        public V1Subscription save(Long ownerId, V1Subscription subscription) {
+            List<V1Subscription> list = byOwner.computeIfAbsent(ownerId, ignored -> new ArrayList<>());
+            list.removeIf(sub -> sub.id().equals(subscription.id()));
+            list.add(subscription);
+            return subscription;
         }
     }
 }

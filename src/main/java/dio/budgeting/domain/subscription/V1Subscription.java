@@ -19,4 +19,8 @@ public record V1Subscription(
     public V1Subscription {
         plans = List.copyOf(plans);
     }
+
+    public V1Subscription withUpdatedAt(long updatedAt) {
+        return new V1Subscription(id, name, service, account, note, plans, created, ended, deleted, updatedAt);
+    }
 }

@@ -1,5 +1,6 @@
 package dio.budgeting.infraestructure.http.v1;
 
+import dio.budgeting.application.v1.V1SyncCursorAheadException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -19,6 +20,20 @@ public class V1ExceptionHandler {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                 .body(new V1Problem("Bad Request", HttpStatus.BAD_REQUEST.value(), exception.getMessage()));
+    }
+
+    @ExceptionHandler(V1SyncCursorAheadException.class)
+    public ResponseEntity<V1Problem> handleCursorAhead(V1SyncCursorAheadException exception) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(new V1Problem("Conflict", HttpStatus.CONFLICT.value(), exception.getMessage()));
+    }
+
+    @ExceptionHandler(V1PayloadTooLargeException.class)
+    public ResponseEntity<V1Problem> handlePayloadTooLarge(V1PayloadTooLargeException exception) {
+        return ResponseEntity.status(HttpStatus.CONTENT_TOO_LARGE)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(new V1Problem("Payload Too Large", HttpStatus.CONTENT_TOO_LARGE.value(), exception.getMessage()));
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)

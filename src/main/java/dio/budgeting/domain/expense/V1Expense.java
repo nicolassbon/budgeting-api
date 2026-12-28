@@ -15,4 +15,7 @@ public record V1Expense(
         boolean deleted,
         long updatedAt
 ) {
+    public V1Expense withUpdatedAt(long updatedAt) {
+        return new V1Expense(id, description, amountCents, currency, categoryId, day, deleted, updatedAt);
+    }
 }

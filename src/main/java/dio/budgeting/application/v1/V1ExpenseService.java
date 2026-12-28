@@ -9,6 +9,7 @@ import dio.budgeting.domain.category.CategoryMapping;
 import dio.budgeting.domain.expense.ExpenseChangeLogEntry;
 import dio.budgeting.domain.expense.ExpenseChangeLogRepository;
 import dio.budgeting.domain.expense.V1Expense;
+import dio.budgeting.domain.sync.RecordConflictResolver;
 import dio.budgeting.domain.user.UserRepository;
 
 import java.time.Clock;
@@ -79,22 +80,7 @@ public class V1ExpenseService implements V1ExpenseUseCase {
 
             Optional<Transaction> existingOpt = transactionRepository.findByOwnerIdAndExternalId(ownerId, candidate.id());
             if (existingOpt.isEmpty()) {
-                Transaction created = new Transaction(
-                        new TransactionId(),
-                        candidate.description(),
-                        candidate.amountCents(),
-                        CategoryMapping.toWebCategory(candidate.categoryId()),
-                        ownerId,
-                        noonBuenosAires(candidate.day()),
-                        candidate.id(),
-                        candidate.currency(),
-                        candidate.categoryId(),
-                        candidate.day(),
-                        candidate.deleted(),
-                        candidate.updatedAt(),
-                        incoming.updatedAt()
-                );
-                transactionRepository.save(created);
+                transactionRepository.save(toNewTransaction(ownerId, candidate, incoming.updatedAt()));
                 return candidate;
             }
 
@@ -105,42 +91,96 @@ public class V1ExpenseService implements V1ExpenseUseCase {
 
             boolean incomingWins = wins(stored, candidate);
             if (incomingWins) {
-                logChange(ownerId, "replaced", stored);
-                Instant occurredAt = candidate.day().equals(stored.getDay())
-                        ? stored.getOccurredAt()
-                        : noonBuenosAires(candidate.day());
-                Transaction updated = new Transaction(
-                        stored.getId(),
-                        candidate.description(),
-                        candidate.amountCents(),
-                        CategoryMapping.toWebCategory(candidate.categoryId()),
-                        ownerId,
-                        occurredAt,
-                        stored.getExternalId(),
-                        candidate.currency(),
-                        candidate.categoryId(),
-                        candidate.day(),
-                        candidate.deleted(),
-                        candidate.updatedAt(),
-                        incoming.updatedAt()
-                );
-                transactionRepository.save(updated);
+                changeLogRepository.save(replacedLogEntry(ownerId, stored, clock.instant()));
+                transactionRepository.save(toUpdatedTransaction(ownerId, stored, candidate, incoming.updatedAt()));
                 return candidate;
             }
 
-            logChange(ownerId, "discarded", candidate);
+            changeLogRepository.save(discardedLogEntry(ownerId, candidate, clock.instant()));
             return toV1Expense(stored);
         });
     }
 
     private boolean wins(Transaction stored, V1Expense incoming) {
-        if (stored.isDeleted() && !incoming.deleted()) {
-            return false;
-        }
-        if (!stored.isDeleted() && incoming.deleted()) {
-            return true;
-        }
-        return incoming.updatedAt() > stored.getUpdatedAt();
+        return RecordConflictResolver.incomingWins(
+                stored.isDeleted(),
+                stored.getUpdatedAt(),
+                incoming.deleted(),
+                incoming.updatedAt()
+        );
+    }
+
+    static Transaction toNewTransaction(Long ownerId, V1Expense candidate, long clientUpdatedAt) {
+        return new Transaction(
+                new TransactionId(),
+                candidate.description(),
+                candidate.amountCents(),
+                CategoryMapping.toWebCategory(candidate.categoryId()),
+                ownerId,
+                noonBuenosAires(candidate.day()),
+                candidate.id(),
+                candidate.currency(),
+                candidate.categoryId(),
+                candidate.day(),
+                candidate.deleted(),
+                candidate.updatedAt(),
+                clientUpdatedAt
+        );
+    }
+
+    static Transaction toUpdatedTransaction(Long ownerId, Transaction stored, V1Expense candidate, long clientUpdatedAt) {
+        Instant occurredAt = candidate.day().equals(stored.getDay())
+                ? stored.getOccurredAt()
+                : noonBuenosAires(candidate.day());
+        return new Transaction(
+                stored.getId(),
+                candidate.description(),
+                candidate.amountCents(),
+                CategoryMapping.toWebCategory(candidate.categoryId()),
+                ownerId,
+                occurredAt,
+                stored.getExternalId(),
+                candidate.currency(),
+                candidate.categoryId(),
+                candidate.day(),
+                candidate.deleted(),
+                candidate.updatedAt(),
+                clientUpdatedAt
+        );
+    }
+
+    static ExpenseChangeLogEntry replacedLogEntry(Long ownerId, Transaction stored, Instant loggedAt) {
+        return new ExpenseChangeLogEntry(
+                null,
+                ownerId,
+                stored.getExternalId(),
+                "replaced",
+                stored.getDescription(),
+                stored.getAmountCents(),
+                stored.getCurrency(),
+                stored.getCategoryId(),
+                stored.getDay(),
+                stored.isDeleted(),
+                stored.getUpdatedAt(),
+                loggedAt
+        );
+    }
+
+    static ExpenseChangeLogEntry discardedLogEntry(Long ownerId, V1Expense expense, Instant loggedAt) {
+        return new ExpenseChangeLogEntry(
+                null,
+                ownerId,
+                expense.id(),
+                "discarded",
+                expense.description(),
+                expense.amountCents(),
+                expense.currency(),
+                expense.categoryId(),
+                expense.day(),
+                expense.deleted(),
+                expense.updatedAt(),
+                loggedAt
+        );
     }
 
     private static boolean isIdentical(Transaction stored, V1Expense candidate, long rawUpdatedAt) {
@@ -153,40 +193,6 @@ public class V1ExpenseService implements V1ExpenseUseCase {
                 && Objects.equals(stored.getCategoryId(), candidate.categoryId())
                 && Objects.equals(stored.getDay(), candidate.day())
                 && stored.isDeleted() == candidate.deleted();
-    }
-
-    private void logChange(Long ownerId, String outcome, Transaction stored) {
-        changeLogRepository.save(new ExpenseChangeLogEntry(
-                null,
-                ownerId,
-                stored.getExternalId(),
-                outcome,
-                stored.getDescription(),
-                stored.getAmountCents(),
-                stored.getCurrency(),
-                stored.getCategoryId(),
-                stored.getDay(),
-                stored.isDeleted(),
-                stored.getUpdatedAt(),
-                clock.instant()
-        ));
-    }
-
-    private void logChange(Long ownerId, String outcome, V1Expense expense) {
-        changeLogRepository.save(new ExpenseChangeLogEntry(
-                null,
-                ownerId,
-                expense.id(),
-                outcome,
-                expense.description(),
-                expense.amountCents(),
-                expense.currency(),
-                expense.categoryId(),
-                expense.day(),
-                expense.deleted(),
-                expense.updatedAt(),
-                clock.instant()
-        ));
     }
 
     private static Instant noonBuenosAires(LocalDate day) {
@@ -206,7 +212,7 @@ public class V1ExpenseService implements V1ExpenseUseCase {
         );
     }
 
-    private static String sanitizeDescription(String raw) {
+    public static String sanitizeDescription(String raw) {
         if (raw == null || raw.isEmpty()) {
             return FALLBACK_DESCRIPTION;
         }

@@ -1,5 +1,6 @@
 package dio.budgeting.infraestructure.http;
 
+import dio.budgeting.application.InvalidTransactionAmountException;
 import dio.budgeting.application.TransactionNotFoundException;
 import dio.budgeting.application.input.TransactionHistoryFilters;
 import dio.budgeting.application.port.in.TransactionUseCase;
@@ -108,6 +109,11 @@ public class TransactionController {
     void handleTransactionNotFound(HttpServletResponse response) throws IOException {
         // sendError goes through /error, which writes the JSON body clients already receive.
         response.sendError(HttpStatus.NOT_FOUND.value());
+    }
+
+    @ExceptionHandler(InvalidTransactionAmountException.class)
+    void handleInvalidAmount(HttpServletResponse response) throws IOException {
+        response.sendError(HttpStatus.BAD_REQUEST.value());
     }
 
     @PostMapping(value = "/ai", consumes = MediaType.MULTIPART_FORM_DATA_VALUE, produces = "audio/mp3")
