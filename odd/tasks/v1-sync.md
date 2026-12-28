@@ -85,7 +85,7 @@ Done when "there is a test per numbered rule in `docs/contract/README.md`, inclu
 - [x] T1 Migration V11: revision, backfill and trigger, with tests (S1) - worker, commit "feat: number every change of an owner with a revision"
 - [x] T2 Migration V12, conflict decision, record validation, and storage and log for the three kinds (S2, S3, S4 records) - worker, commit "feat: validate, resolve and log v1 record changes"
 - [x] T3 `POST /v1/sync` with one test per rule, and docs (S4 envelope, S5, S6, S7, S8) - worker, commit "feat: add POST /v1/sync"
-- [ ] T4 Independent verification, native review if due, pull request - parent
+- [x] T4 Independent verification, native review if due, pull request - parent
 
 T2 creates `record_change_log`; T3 adds `sync_change` in its own migration, `V13`.
 
@@ -111,3 +111,6 @@ T2 creates `record_change_log`; T3 adds `sync_change` in its own migration, `V13
   - Low: F3, `multipart/form-data` without a boundary gives 500 in every `/v1` route; F4, very large bodies with `Content-Length` may close the connection before the 413 arrives; F5, 405, 406 and 415 are not in the OpenAPI file.
 - L2 (2026-12-28, user, verbatim): "que la web rechace esos montos, que dificultad tendria? el tema de los usuarios ya existentes? ni la uso la web la verdad". Decision for F1, and an explicit exception to S8 for `/transactions`.
 - 2026-12-28, F1: `POST` and `PUT /transactions`, and the voice flow that shares `TransactionService`, reject amounts outside 1 to 99,999,999,900 cents (`400`, nothing stored). RED 6 tests, GREEN; full suite 288 tests, 0 failures, 5 skipped, 2m 14s. Rows already stored with such an amount are not touched and stay hidden from the phone; whether production has any is unknown. Risk: item 3 (behavior of the published web routes, requested).
+- 2026-12-28, native review `review-47dbbedd646669ce` of 65bddcb and 975efdb approved. Independent verification of the same range: no blockers; instants read the same before and after the Hibernate change, V12 and V13 give up after 10 s and apply on retry, and in the voice flow the model is told the amount is out of range. Known and accepted: a `PUT /transactions/{id}` with a bad amount on a missing id answers `400` instead of `404`.
+- 2026-12-28, last run with the voice test (`TransactionToolsTest`): 289 tests, 0 failures, 5 skipped (OpenAI). A full batch against the real database was not timed.
+- Delivery: one pull request, as `BACKLOG.md` says; about 6,700 changed lines, most of them tests.
