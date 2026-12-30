@@ -13,7 +13,7 @@ One task is one branch and one pull request, in this order.
 
 ## Next
 
-- Fewer database round trips in a full `POST /v1/sync` batch: 500 new records take about 1,500 statements while that person's writes wait. JDBC batching is the first option to try.
+- Fewer database round trips in a full `POST /v1/sync` batch (done). Bulk pre-loads existing records by ID, resolves conflicts and intra-batch duplicates in memory, and writes record mutations, change logs, and `sync_change` rows with `JdbcTemplate.batchUpdate` (`reWriteBatchedInserts=true`): a 500-new-record batch drops from 1,508 JDBC executions to 11.
 - Weekly backup of the database with a GitHub Action (done). `.github/workflows/weekly-db-backup.yml` streams `pg_dump --schema=public` over TLS into `gzip` + `age` encryption and pushes snapshots (pruning working-tree copies older than the latest 12) to a separate private GitHub repo, never as a public artifact.
 - Expense draft from text or voice for the app, reusing `POST /transactions/interpret`. Needs a contract change first.
 

@@ -18,9 +18,6 @@ import dio.budgeting.domain.user.UserRepository;
 import dio.budgeting.domain.user.UserRole;
 import dio.budgeting.infraestructure.persistence.repository.ExpenseChangeLogEntityRepository;
 import dio.budgeting.infraestructure.persistence.repository.RecordChangeLogEntityRepository;
-import jakarta.persistence.EntityManagerFactory;
-import org.hibernate.SessionFactory;
-import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,7 +27,9 @@ import org.springframework.ai.audio.transcription.TranscriptionModel;
 import org.springframework.ai.audio.tts.TextToSpeechModel;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -40,6 +39,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -58,6 +58,8 @@ import tools.jackson.databind.node.ObjectNode;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -65,10 +67,14 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.sql.CallableStatement;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import javax.sql.DataSource;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -86,6 +92,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -184,7 +191,7 @@ class V1SyncIT {
     private MutableClock clock;
 
     @Autowired
-    private EntityManagerFactory entityManagerFactory;
+    private JdbcExecutionCounter jdbcExecutionCounter;
 
     @Autowired
     private TransactionRepository transactionRepository;
@@ -911,61 +918,152 @@ class V1SyncIT {
 
         JsonNode initial = postSyncOk(token, 0, List.of());
         long cursor = initial.get("cursor").asLong();
+        Long ownerId = findUserIdBySub(sub);
 
-        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-        boolean previousStatsEnabled = statistics.isStatisticsEnabled();
-        statistics.setStatisticsEnabled(true);
-        try {
-            List<ObjectNode> expenseChanges = new ArrayList<>(500);
-            for (int i = 0; i < 500; i++) {
-                expenseChanges.add(changeNode(
-                        UUID.randomUUID(),
-                        "expense",
-                        expenseNode(UUID.randomUUID(), "Exp " + i, 1000L + i, "ARS", "comida", "2026-03-15", false, 1000L + i)
-                ));
-            }
-            statistics.clear();
-            JsonNode expenseResp = postSyncOk(token, cursor, expenseChanges);
-            long expenseStatements = statistics.getPrepareStatementCount();
-            assertThat(expenseResp.get("results").size()).isEqualTo(500);
-            cursor = expenseResp.get("cursor").asLong();
-
-            List<ObjectNode> subscriptionChanges = new ArrayList<>(500);
-            for (int i = 0; i < 500; i++) {
-                subscriptionChanges.add(changeNode(
-                        UUID.randomUUID(),
-                        "subscription",
-                        subscriptionNode(UUID.randomUUID(), "Sub " + i, false, false, 2000L + i)
-                ));
-            }
-            statistics.clear();
-            JsonNode subscriptionResp = postSyncOk(token, cursor, subscriptionChanges);
-            long subscriptionStatements = statistics.getPrepareStatementCount();
-            assertThat(subscriptionResp.get("results").size()).isEqualTo(500);
-
-            assertThat(expenseStatements)
-                    .as("500 new expenses should not run merge SELECTs for sync_change")
-                    .isLessThanOrEqualTo(1520L);
-            assertThat(subscriptionStatements)
-                    .as("500 new subscriptions should not run merge SELECTs for user_subscription or sync_change")
-                    .isLessThanOrEqualTo(1520L);
-
-            // Also verify inserting a new category/subscription and updating it in the same batch works cleanly.
-            UUID sameBatchSubId = UUID.randomUUID();
-            JsonNode sameBatchResp = postSyncOk(token, subscriptionResp.get("cursor").asLong(), List.of(
-                    changeNode(UUID.randomUUID(), "category", categoryNode("same-batch-cat", "First", false, 3000)),
-                    changeNode(UUID.randomUUID(), "category", categoryNode("same-batch-cat", "Updated", false, 4000)),
-                    changeNode(UUID.randomUUID(), "subscription", subscriptionNode(sameBatchSubId, "First Sub", false, false, 3000)),
-                    changeNode(UUID.randomUUID(), "subscription", subscriptionNode(sameBatchSubId, "Updated Sub", false, false, 4000))
+        List<UUID> seededExpenseIds = new ArrayList<>(500);
+        List<ObjectNode> expenseChanges = new ArrayList<>(500);
+        for (int i = 0; i < 500; i++) {
+            UUID expenseId = UUID.randomUUID();
+            seededExpenseIds.add(expenseId);
+            expenseChanges.add(changeNode(
+                    UUID.randomUUID(),
+                    "expense",
+                    expenseNode(expenseId, "Exp " + i, 1000L + i, "ARS", "comida", "2026-03-15", false, 1000L + i)
             ));
-            for (JsonNode result : sameBatchResp.get("results")) {
-                assertThat(result.get("status").asString()).isEqualTo("applied");
-            }
-            assertThat(sameBatchResp.get("categories").get(0).get("name").asString()).isEqualTo("Updated");
-            assertThat(sameBatchResp.get("subscriptions").get(0).get("name").asString()).isEqualTo("Updated Sub");
-        } finally {
-            statistics.setStatisticsEnabled(previousStatsEnabled);
         }
+        jdbcExecutionCounter.reset();
+        JsonNode expenseResp = postSyncOk(token, cursor, expenseChanges);
+        long expenseExecutions = jdbcExecutionCounter.count();
+        assertThat(expenseResp.get("results").size()).isEqualTo(500);
+        assertThat(expenseResp.get("expenses").size()).isEqualTo(500);
+        cursor = expenseResp.get("cursor").asLong();
+
+        List<UUID> seededSubscriptionIds = new ArrayList<>(500);
+        List<ObjectNode> subscriptionChanges = new ArrayList<>(500);
+        for (int i = 0; i < 500; i++) {
+            UUID subscriptionId = UUID.randomUUID();
+            seededSubscriptionIds.add(subscriptionId);
+            subscriptionChanges.add(changeNode(
+                    UUID.randomUUID(),
+                    "subscription",
+                    subscriptionNode(subscriptionId, "Sub " + i, false, false, 2000L + i)
+            ));
+        }
+        jdbcExecutionCounter.reset();
+        JsonNode subscriptionResp = postSyncOk(token, cursor, subscriptionChanges);
+        long subscriptionExecutions = jdbcExecutionCounter.count();
+        assertThat(subscriptionResp.get("results").size()).isEqualTo(500);
+        assertThat(subscriptionResp.get("subscriptions").size()).isEqualTo(500);
+        cursor = subscriptionResp.get("cursor").asLong();
+
+        assertThat(expenseExecutions)
+                .as("500 new expenses should execute in batched JDBC statements (observed %d)", expenseExecutions)
+                .isLessThanOrEqualTo(15L);
+        assertThat(subscriptionExecutions)
+                .as("500 new subscriptions should execute in batched JDBC statements (observed %d)", subscriptionExecutions)
+                .isLessThanOrEqualTo(15L);
+
+        // Mixed batch: updates of existing records, new inserts, discards, and intra-batch duplicates for all 3 kinds.
+        UUID sameBatchExpId = UUID.randomUUID();
+        UUID sameBatchSubId = UUID.randomUUID();
+        UUID existingExpToUpdateTwice = seededExpenseIds.get(0);
+        UUID existingExpToUpdateThenDiscard = seededExpenseIds.get(1);
+        UUID existingSubToUpdateTwice = seededSubscriptionIds.get(0);
+
+        List<ObjectNode> mixedChanges = new ArrayList<>();
+        // Bulk updates of 50 existing expenses + 50 existing subscriptions
+        for (int i = 2; i < 52; i++) {
+            mixedChanges.add(changeNode(
+                    UUID.randomUUID(),
+                    "expense",
+                    expenseNode(seededExpenseIds.get(i), "Exp updated " + i, 2000L + i, "ARS", "comida", "2026-03-16", false, 5000L + i)
+            ));
+            mixedChanges.add(changeNode(
+                    UUID.randomUUID(),
+                    "subscription",
+                    subscriptionNode(seededSubscriptionIds.get(i), "Sub updated " + i, false, false, 5000L + i)
+            ));
+        }
+        // Intra-batch: insert then update for category, expense, subscription
+        mixedChanges.add(changeNode(UUID.randomUUID(), "category", categoryNode("same-batch-cat", "First", false, 3000)));
+        mixedChanges.add(changeNode(UUID.randomUUID(), "category", categoryNode("same-batch-cat", "Updated", false, 4000)));
+        mixedChanges.add(changeNode(UUID.randomUUID(), "expense", expenseNode(sameBatchExpId, "First Exp", 1500, "ARS", "comida", "2026-03-15", false, 3000)));
+        mixedChanges.add(changeNode(UUID.randomUUID(), "expense", expenseNode(sameBatchExpId, "Updated Exp", 1800, "ARS", "comida", "2026-03-15", false, 4000)));
+        mixedChanges.add(changeNode(UUID.randomUUID(), "subscription", subscriptionNode(sameBatchSubId, "First Sub", false, false, 3000)));
+        mixedChanges.add(changeNode(UUID.randomUUID(), "subscription", subscriptionNode(sameBatchSubId, "Updated Sub", false, false, 4000)));
+        // Intra-batch: update existing twice
+        mixedChanges.add(changeNode(UUID.randomUUID(), "expense", expenseNode(existingExpToUpdateTwice, "Twice 1", 3000, "ARS", "comida", "2026-03-15", false, 6000)));
+        mixedChanges.add(changeNode(UUID.randomUUID(), "expense", expenseNode(existingExpToUpdateTwice, "Twice 2", 3100, "ARS", "comida", "2026-03-15", false, 7000)));
+        mixedChanges.add(changeNode(UUID.randomUUID(), "subscription", subscriptionNode(existingSubToUpdateTwice, "Sub Twice 1", false, false, 6000)));
+        mixedChanges.add(changeNode(UUID.randomUUID(), "subscription", subscriptionNode(existingSubToUpdateTwice, "Sub Twice 2", false, false, 7000)));
+        // Intra-batch: update existing then stale discard on same record
+        UUID discardChangeId = UUID.randomUUID();
+        mixedChanges.add(changeNode(UUID.randomUUID(), "expense", expenseNode(existingExpToUpdateThenDiscard, "Winner Exp", 4000, "ARS", "comida", "2026-03-15", false, 8000)));
+        mixedChanges.add(changeNode(discardChangeId, "expense", expenseNode(existingExpToUpdateThenDiscard, "Stale Exp", 100, "ARS", "comida", "2026-03-15", false, 7500)));
+
+        jdbcExecutionCounter.reset();
+        JsonNode mixedResp = postSyncOk(token, cursor, mixedChanges);
+        long mixedExecutions = jdbcExecutionCounter.count();
+
+        assertThat(mixedExecutions)
+                .as("Mixed batch of 112 changes should execute in batched JDBC statements (observed %d)", mixedExecutions)
+                .isLessThanOrEqualTo(25L);
+
+        assertThat(mixedResp.get("results").size()).isEqualTo(mixedChanges.size());
+        for (int i = 0; i < mixedChanges.size() - 1; i++) {
+            assertThat(mixedResp.get("results").get(i).get("status").asString()).isEqualTo("applied");
+        }
+        assertResult(mixedResp.get("results").get(mixedChanges.size() - 1), discardChangeId, "discarded", null);
+
+        Map<String, JsonNode> categoriesById = new HashMap<>();
+        for (JsonNode c : mixedResp.get("categories")) {
+            categoriesById.put(c.get("id").asString(), c);
+        }
+        Map<UUID, JsonNode> expensesById = new HashMap<>();
+        for (JsonNode e : mixedResp.get("expenses")) {
+            expensesById.put(UUID.fromString(e.get("id").asString()), e);
+        }
+        Map<UUID, JsonNode> subscriptionsById = new HashMap<>();
+        for (JsonNode s : mixedResp.get("subscriptions")) {
+            subscriptionsById.put(UUID.fromString(s.get("id").asString()), s);
+        }
+
+        assertThat(categoriesById.get("same-batch-cat").get("name").asString()).isEqualTo("Updated");
+        assertThat(expensesById.get(sameBatchExpId).get("description").asString()).isEqualTo("Updated Exp");
+        assertThat(subscriptionsById.get(sameBatchSubId).get("name").asString()).isEqualTo("Updated Sub");
+        assertThat(expensesById.get(existingExpToUpdateTwice).get("description").asString()).isEqualTo("Twice 2");
+        assertThat(subscriptionsById.get(existingSubToUpdateTwice).get("name").asString()).isEqualTo("Sub Twice 2");
+        assertThat(expensesById.get(existingExpToUpdateThenDiscard).get("description").asString()).isEqualTo("Winner Exp");
+
+        // Verify change logs captured every replaced and discarded state, including intra-batch overwrites.
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM record_change_log WHERE owner_id = ? AND kind = 'category' AND record_id = 'same-batch-cat' AND outcome = 'replaced'",
+                Integer.class, ownerId
+        )).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM expense_change_log WHERE owner_id = ? AND expense_id = ? AND outcome = 'replaced'",
+                Integer.class, ownerId, sameBatchExpId
+        )).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM record_change_log WHERE owner_id = ? AND kind = 'subscription' AND record_id = ? AND outcome = 'replaced'",
+                Integer.class, ownerId, sameBatchSubId.toString()
+        )).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM expense_change_log WHERE owner_id = ? AND expense_id = ? AND outcome = 'replaced'",
+                Integer.class, ownerId, existingExpToUpdateTwice
+        )).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM record_change_log WHERE owner_id = ? AND kind = 'subscription' AND record_id = ? AND outcome = 'replaced'",
+                Integer.class, ownerId, existingSubToUpdateTwice.toString()
+        )).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM expense_change_log WHERE owner_id = ? AND expense_id = ? AND outcome = 'replaced'",
+                Integer.class, ownerId, existingExpToUpdateThenDiscard
+        )).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM expense_change_log WHERE owner_id = ? AND expense_id = ? AND outcome = 'discarded'",
+                Integer.class, ownerId, existingExpToUpdateThenDiscard
+        )).isEqualTo(1);
     }
 
     @Test
@@ -1414,6 +1512,117 @@ class V1SyncIT {
         @Primary
         MutableClock mutableClock() {
             return new MutableClock(INITIAL_NOW);
+        }
+
+        @Bean
+        JdbcExecutionCounter jdbcExecutionCounter() {
+            return new JdbcExecutionCounter();
+        }
+
+        @Bean
+        static BeanPostProcessor countingDataSourcePostProcessor(JdbcExecutionCounter counter) {
+            return new BeanPostProcessor() {
+                @Override
+                public Object postProcessAfterInitialization(Object bean, String beanName) throws BeansException {
+                    if (bean instanceof DataSource dataSource && !(bean instanceof CountingDataSource)) {
+                        return new CountingDataSource(dataSource, counter);
+                    }
+                    return bean;
+                }
+            };
+        }
+    }
+
+    static class JdbcExecutionCounter {
+        private final AtomicLong executions = new AtomicLong();
+
+        void reset() {
+            executions.set(0);
+        }
+
+        void increment() {
+            executions.incrementAndGet();
+        }
+
+        long count() {
+            return executions.get();
+        }
+    }
+
+    static class CountingDataSource extends DelegatingDataSource implements AutoCloseable {
+        private static final Set<String> EXECUTION_METHODS = Set.of(
+                "execute",
+                "executeQuery",
+                "executeUpdate",
+                "executeBatch",
+                "executeLargeUpdate",
+                "executeLargeBatch"
+        );
+
+        private final JdbcExecutionCounter counter;
+
+        CountingDataSource(DataSource targetDataSource, JdbcExecutionCounter counter) {
+            super(targetDataSource);
+            this.counter = counter;
+        }
+
+        @Override
+        public Connection getConnection() throws SQLException {
+            return wrapConnection(super.getConnection());
+        }
+
+        @Override
+        public Connection getConnection(String username, String password) throws SQLException {
+            return wrapConnection(super.getConnection(username, password));
+        }
+
+        @Override
+        public void close() throws Exception {
+            DataSource target = getTargetDataSource();
+            if (target instanceof AutoCloseable closeable) {
+                closeable.close();
+            }
+        }
+
+        private Connection wrapConnection(Connection target) {
+            return (Connection) Proxy.newProxyInstance(
+                    Connection.class.getClassLoader(),
+                    new Class<?>[]{Connection.class},
+                    (proxy, method, args) -> {
+                        try {
+                            Object result = method.invoke(target, args);
+                            if (result instanceof CallableStatement callableStatement) {
+                                return wrapStatement(callableStatement, CallableStatement.class);
+                            }
+                            if (result instanceof PreparedStatement preparedStatement) {
+                                return wrapStatement(preparedStatement, PreparedStatement.class);
+                            }
+                            if (result instanceof Statement statement) {
+                                return wrapStatement(statement, Statement.class);
+                            }
+                            return result;
+                        } catch (InvocationTargetException e) {
+                            throw e.getTargetException();
+                        }
+                    }
+            );
+        }
+
+        private <T extends Statement> T wrapStatement(T target, Class<T> iface) {
+            return iface.cast(Proxy.newProxyInstance(
+                    iface.getClassLoader(),
+                    new Class<?>[]{iface},
+                    (proxy, method, args) -> {
+                        if (EXECUTION_METHODS.contains(method.getName())) {
+                            counter.increment();
+                        }
+                        try {
+                            return method.invoke(target, args);
+                        } catch (InvocationTargetException e) {
+                            throw e.getTargetException();
+                        }
+                    }
+            ));
         }
     }
 
