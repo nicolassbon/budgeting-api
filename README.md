@@ -217,6 +217,25 @@ Notes for reviewers:
 - `spring.jpa.hibernate.ddl-auto=validate` means persistence changes must include matching Flyway migrations.
 - `src/main/java/dio/budgeting/config/FlywayConfig.java` is load-bearing for Boot 4 startup ordering; do not remove it without proving startup still works.
 
+## Weekly database backup
+
+`.github/workflows/weekly-db-backup.yml` runs every Sunday at 06:00 UTC (and on `workflow_dispatch`), streams `pg_dump --schema=public` over TLS through `gzip` and [`age`](https://github.com/FiloSottile/age) asymmetric encryption, and pushes the `.sql.gz.age` snapshot to a separate **private** GitHub repository (keeping the latest 12 snapshots). It never uploads a GitHub Actions artifact and refuses to run if the target repository is not private.
+
+Required repository secrets in `budgeting-api`:
+
+| Secret | Value |
+|--------|-------|
+| `BACKUP_DATABASE_URL` | PostgreSQL connection URI using the Supabase session pooler on port `5432` with `sslmode=require` and a role with `BYPASSRLS` (such as `postgres.<project-ref>`). |
+| `BACKUP_AGE_PUBLIC_KEY` | Public key (`age1...`) from `age-keygen -o key.txt`. Keep the private key offline in a password manager; never store it in GitHub. |
+| `BACKUP_REPO` | Private destination repository in `owner/repo` format (e.g. `nicolassbon/budgeting-backups`). |
+| `BACKUP_REPO_TOKEN` | Fine-grained PAT with `Contents: Read and write` scoped only to `BACKUP_REPO`. |
+
+To restore a backup locally:
+
+```bash
+age -d -i key.txt backups/budgeting-YYYY-MM-DDTHHMMSSZ.sql.gz.age | gunzip | psql "$TARGET_DATABASE_URL"
+```
+
 ## MVP constraints worth preserving
 
 - Keep the documentation set minimal: README plus the architecture/defense note in `docs/ARCHITECTURE_DECISION.md` are enough for the current backend.

@@ -1,0 +1,147 @@
+name: Weekly DB Backup
+
+on:
+  schedule:
+    - cron: '0 6 * * 0'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: weekly-db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Validate configuration and verify backup repo is private
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_AGE_PUBLIC_KEY: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
+          BACKUP_REPO: ${{ secrets.BACKUP_REPO }}
+          BACKUP_REPO_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
+          CURRENT_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          for var in BACKUP_DATABASE_URL BACKUP_AGE_PUBLIC_KEY BACKUP_REPO BACKUP_REPO_TOKEN; do
+            if [ -z "${!var:-}" ]; then
+              echo "Missing required secret: $var" >&2
+              exit 1
+            fi
+          done
+
+          if [[ ! "$BACKUP_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+            echo "BACKUP_REPO must be in owner/repo format" >&2
+            exit 1
+          fi
+
+          if [ "$BACKUP_REPO" = "$CURRENT_REPO" ]; then
+            echo "BACKUP_REPO must be a separate private repository, not $CURRENT_REPO" >&2
+            exit 1
+          fi
+
+          if [[ ! "$BACKUP_AGE_PUBLIC_KEY" =~ ^age1[0-9a-z]+$ ]]; then
+            echo "BACKUP_AGE_PUBLIC_KEY must be a valid age public key (age1...)" >&2
+            exit 1
+          fi
+
+          if [[ "${BACKUP_DATABASE_URL,,}" =~ sslmode=(disable|allow|prefer) ]]; then
+            echo "BACKUP_DATABASE_URL must require TLS (remove insecure sslmode)" >&2
+            exit 1
+          fi
+
+          is_private="$(
+            curl -fsSL \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${BACKUP_REPO_TOKEN}" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/${BACKUP_REPO}" \
+              | jq -r '.private'
+          )"
+
+          if [ "$is_private" != "true" ]; then
+            echo "Refusing to upload backup: target repository is not private" >&2
+            exit 1
+          fi
+
+      - name: Check out private backup repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.BACKUP_REPO }}
+          token: ${{ secrets.BACKUP_REPO_TOKEN }}
+          path: backups-repo
+          fetch-depth: 1
+          persist-credentials: true
+
+      - name: Install age
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends age
+
+      - name: Dump, compress, and encrypt database
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_AGE_PUBLIC_KEY: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p backups-repo/backups
+          timestamp="$(date -u +%Y-%m-%dT%H%M%SZ)"
+          out_file="backups-repo/backups/budgeting-${timestamp}.sql.gz.age"
+          trap 'rm -f "$out_file"' ERR
+
+          docker run --rm \
+            -e PGSSLMODE=require \
+            -e DATABASE_URL \
+            postgres:17-alpine \
+            sh -c 'pg_dump --schema=public --no-owner --no-acl --clean --if-exists "$DATABASE_URL"' \
+            | gzip -9 \
+            | age -r "$BACKUP_AGE_PUBLIC_KEY" -o "$out_file"
+
+          if [ ! -s "$out_file" ]; then
+            echo "Encrypted backup file is empty" >&2
+            rm -f "$out_file"
+            exit 1
+          fi
+
+          size_bytes="$(wc -c < "$out_file")"
+          echo "Created encrypted backup: $(basename "$out_file") (${size_bytes} bytes)"
+
+      - name: Prune backups older than the latest 12
+        run: |
+          set -euo pipefail
+
+          shopt -s nullglob
+          files=(backups-repo/backups/budgeting-*.sql.gz.age)
+          count="${#files[@]}"
+          keep=12
+
+          if [ "$count" -gt "$keep" ]; then
+            delete_count=$((count - keep))
+            for ((i = 0; i < delete_count; i++)); do
+              echo "Pruning old backup: $(basename "${files[$i]}")"
+              rm -f "${files[$i]}"
+            done
+          fi
+
+      - name: Commit and push encrypted backup
+        run: |
+          set -euo pipefail
+
+          cd backups-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A backups
+
+          if git diff --cached --quiet; then
+            echo "No backup changes to commit"
+            exit 0
+          fi
+
+          git commit -m "chore(backup): weekly encrypted database snapshot ($(date -u +%Y-%m-%d))"
+          git push
