@@ -219,7 +219,11 @@ Notes for reviewers:
 
 ## Weekly database backup
 
-`.github/workflows/weekly-db-backup.yml` runs every Sunday at 06:00 UTC (and on `workflow_dispatch`), streams `pg_dump --schema=public` over TLS through `gzip` and [`age`](https://github.com/FiloSottile/age) asymmetric encryption, and pushes the `.sql.gz.age` snapshot to a separate **private** GitHub repository (keeping the latest 12 snapshots). It never uploads a GitHub Actions artifact and refuses to run if the target repository is not private.
+`.github/workflows/weekly-db-backup.yml` runs every Sunday at 06:00 UTC (and on `workflow_dispatch`), streams `pg_dump --schema=public` over TLS through `gzip` and [`age`](https://github.com/FiloSottile/age) asymmetric encryption, and pushes the `.sql.gz.age` snapshot to a separate **private** GitHub repository (pruning snapshots older than the latest 12 from the working tree; older snapshots remain in git history). It never uploads a GitHub Actions artifact and refuses to run if the target repository is not private.
+
+Notes:
+- Create the private backup repository with an initial commit (e.g. an empty README) so checkout finds a default branch.
+- Because `budgeting-api` is public and backup commits go to the private repo, GitHub disables scheduled workflows after 60 days without activity on `budgeting-api`; re-enable the workflow in the Actions tab if it pauses.
 
 Required repository secrets in `budgeting-api`:
 
@@ -230,10 +234,13 @@ Required repository secrets in `budgeting-api`:
 | `BACKUP_REPO` | Private destination repository in `owner/repo` format (e.g. `nicolassbon/budgeting-backups`). |
 | `BACKUP_REPO_TOKEN` | Fine-grained PAT with `Contents: Read and write` scoped only to `BACKUP_REPO`. |
 
-To restore a backup locally:
+To restore a backup locally (**warning:** dumps use `--clean --if-exists`, so restoring drops and recreates existing objects in `public` on the target database):
 
 ```bash
-age -d -i key.txt backups/budgeting-YYYY-MM-DDTHHMMSSZ.sql.gz.age | gunzip | psql "$TARGET_DATABASE_URL"
+set -o pipefail
+age -d -i key.txt backups/budgeting-YYYY-MM-DDTHHMMSSZ.sql.gz.age | gunzip > restore.sql
+psql --single-transaction -v ON_ERROR_STOP=1 "$TARGET_DATABASE_URL" -f restore.sql
+rm -f restore.sql
 ```
 
 ## MVP constraints worth preserving
