@@ -2,7 +2,7 @@
 
 Backend API for the Budgeting MVP: a Spring Boot service that lets an authenticated user manage expenses manually and use AI-assisted text or voice capture for Spanish personal spending prompts.
 
-The project is intentionally lean. It uses pragmatic layered architecture, PostgreSQL persistence, Spring Security sessions, Flyway migrations, and Spring AI/OpenAI for interpretation, transcription, tool calling, and speech output.
+The project is intentionally lean. It uses hexagonal architecture (`domain/` and `application/` are plain Java without Spring imports), PostgreSQL persistence, Spring Security (sessions for web, Supabase ES256 bearer tokens for `/v1`), Flyway migrations, and Spring AI/OpenAI for interpretation, transcription, tool calling, and speech output.
 
 ## Current MVP surface
 
@@ -55,10 +55,10 @@ flowchart LR
     Infra --> Email
 ```
 
-The official MVP decision is **pragmatic Layered Architecture with clean boundaries**:
+The backend uses **hexagonal architecture** (replacing the earlier layered decision in `docs/ARCHITECTURE_DECISION.md`):
 
-- `domain/` owns business concepts such as transactions, categories, users, and repository contracts.
-- `application/` orchestrates use cases, authenticated ownership, transaction boundaries, and dashboard calculations.
+- `domain/` owns business concepts (transactions, categories, subscriptions, users) and repository/port contracts, with no Spring imports.
+- `application/` orchestrates use cases, ownership, and conflict/sync rules in plain Java, with no Spring imports.
 - `infraestructure/` contains HTTP, JPA, Spring Security, Spring AI, email, and framework adapters.
 - `config/` wires Spring Boot, Flyway, security, and application properties.
 
@@ -222,4 +222,4 @@ Notes for reviewers:
 - Keep the documentation set minimal: README plus the architecture/defense note in `docs/ARCHITECTURE_DECISION.md` are enough for the current backend.
 - Keep manual transaction paths available even if AI flows fail.
 - Preserve `/api/sinthesize` spelling unless a compatibility-breaking API rename is explicitly planned.
-- Treat strict Hexagonal or full Clean Architecture as out of scope for this MVP; evolve only when real complexity justifies it.
+- Keep `domain/` and `application/` free of Spring imports (hexagonal boundaries).
