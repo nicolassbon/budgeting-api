@@ -2,10 +2,14 @@ package dio.budgeting.application.v1;
 
 import dio.budgeting.application.port.in.V1SyncUseCase;
 import dio.budgeting.application.port.out.TransactionRunner;
+import dio.budgeting.domain.Transaction;
+import dio.budgeting.domain.category.UserCategory;
 import dio.budgeting.domain.category.V1Category;
 import dio.budgeting.domain.expense.V1Expense;
 import dio.budgeting.domain.subscription.V1Subscription;
 import dio.budgeting.domain.sync.RecordApplyOutcome;
+import dio.budgeting.domain.sync.SyncBatchRepository;
+import dio.budgeting.domain.sync.SyncBatchRepository.BatchWrite;
 import dio.budgeting.domain.sync.SyncChange;
 import dio.budgeting.domain.sync.SyncChangeRepository;
 import dio.budgeting.domain.sync.SyncChangeStatus;
@@ -34,17 +38,20 @@ public class V1SyncService implements V1SyncUseCase {
     private final V1RecordSyncService recordSyncService;
     private final SyncChangeRepository syncChangeRepository;
     private final SyncReadRepository syncReadRepository;
+    private final SyncBatchRepository syncBatchRepository;
     private final TransactionRunner transactionRunner;
 
     public V1SyncService(UserRepository userRepository,
                          V1RecordSyncService recordSyncService,
                          SyncChangeRepository syncChangeRepository,
                          SyncReadRepository syncReadRepository,
+                         SyncBatchRepository syncBatchRepository,
                          TransactionRunner transactionRunner) {
         this.userRepository = userRepository;
         this.recordSyncService = recordSyncService;
         this.syncChangeRepository = syncChangeRepository;
         this.syncReadRepository = syncReadRepository;
+        this.syncBatchRepository = syncBatchRepository;
         this.transactionRunner = transactionRunner;
     }
 
@@ -59,6 +66,7 @@ public class V1SyncService implements V1SyncUseCase {
             }
 
             Map<UUID, SyncChange> seen = loadSeenChanges(ownerId, changes);
+            V1RecordSyncService.BatchSession batch = openBatchSession(ownerId, changes, seen);
 
             List<V1SyncChangeResult> results = new ArrayList<>(changes.size());
             List<SyncChange> newSyncChanges = new ArrayList<>();
@@ -78,6 +86,7 @@ public class V1SyncService implements V1SyncUseCase {
 
                 SyncChange recorded = applyNewChange(
                         ownerId,
+                        batch,
                         command,
                         discardedCategoryIds,
                         discardedExpenseIds,
@@ -88,6 +97,10 @@ public class V1SyncService implements V1SyncUseCase {
                 results.add(new V1SyncChangeResult(recorded.changeId(), recorded.status(), recorded.reason()));
             }
 
+            BatchWrite batchWrite = batch.toBatchWrite();
+            if (!batchWrite.isEmpty()) {
+                syncBatchRepository.applyBatch(ownerId, batchWrite);
+            }
             syncChangeRepository.saveAll(newSyncChanges);
             syncReadRepository.flush();
 
@@ -103,6 +116,39 @@ public class V1SyncService implements V1SyncUseCase {
                     discardedSubscriptionIds
             );
         });
+    }
+
+    private V1RecordSyncService.BatchSession openBatchSession(Long ownerId,
+                                                              List<V1SyncChangeCommand> changes,
+                                                              Map<UUID, SyncChange> seen) {
+        Set<String> categoryIds = new LinkedHashSet<>();
+        Set<UUID> expenseIds = new LinkedHashSet<>();
+        Set<UUID> subscriptionIds = new LinkedHashSet<>();
+
+        for (V1SyncChangeCommand command : changes) {
+            if (seen.containsKey(command.changeId())) {
+                continue;
+            }
+            switch (command) {
+                case V1SyncChangeCommand.InvalidChange ignored -> {
+                }
+                case V1SyncChangeCommand.CategoryChange cat -> categoryIds.add(cat.record().id());
+                case V1SyncChangeCommand.ExpenseChange exp -> expenseIds.add(exp.record().id());
+                case V1SyncChangeCommand.SubscriptionChange sub -> subscriptionIds.add(sub.record().id());
+            }
+        }
+
+        Map<String, UserCategory> existingCategories = categoryIds.isEmpty()
+                ? Map.of()
+                : syncBatchRepository.findCategoriesByIds(ownerId, categoryIds);
+        Map<UUID, Transaction> existingExpenses = expenseIds.isEmpty()
+                ? Map.of()
+                : syncBatchRepository.findExpensesByExternalIds(ownerId, expenseIds);
+        Map<UUID, V1Subscription> existingSubscriptions = subscriptionIds.isEmpty()
+                ? Map.of()
+                : syncBatchRepository.findSubscriptionsByIds(ownerId, subscriptionIds);
+
+        return recordSyncService.openBatch(ownerId, existingCategories, existingExpenses, existingSubscriptions);
     }
 
     private Map<UUID, SyncChange> loadSeenChanges(Long ownerId, List<V1SyncChangeCommand> changes) {
@@ -121,6 +167,7 @@ public class V1SyncService implements V1SyncUseCase {
     }
 
     private SyncChange applyNewChange(Long ownerId,
+                                      V1RecordSyncService.BatchSession batch,
                                       V1SyncChangeCommand command,
                                       Set<String> discardedCategoryIds,
                                       Set<UUID> discardedExpenseIds,
@@ -135,7 +182,7 @@ public class V1SyncService implements V1SyncUseCase {
                     invalid.reason()
             );
             case V1SyncChangeCommand.CategoryChange cat -> {
-                RecordApplyOutcome outcome = recordSyncService.applyCategory(ownerId, cat.record());
+                RecordApplyOutcome outcome = batch.applyCategory(cat.record());
                 if (outcome == RecordApplyOutcome.DISCARDED) {
                     discardedCategoryIds.add(cat.record().id());
                     yield new SyncChange(ownerId, cat.changeId(), SyncRecordKind.CATEGORY, cat.record().id(), SyncChangeStatus.DISCARDED, null);
@@ -143,7 +190,7 @@ public class V1SyncService implements V1SyncUseCase {
                 yield new SyncChange(ownerId, cat.changeId(), SyncRecordKind.CATEGORY, cat.record().id(), SyncChangeStatus.APPLIED, null);
             }
             case V1SyncChangeCommand.ExpenseChange exp -> {
-                RecordApplyOutcome outcome = recordSyncService.applyExpense(ownerId, exp.record());
+                RecordApplyOutcome outcome = batch.applyExpense(exp.record());
                 if (outcome == RecordApplyOutcome.DISCARDED) {
                     discardedExpenseIds.add(exp.record().id());
                     yield new SyncChange(ownerId, exp.changeId(), SyncRecordKind.EXPENSE, exp.record().id().toString(), SyncChangeStatus.DISCARDED, null);
@@ -151,7 +198,7 @@ public class V1SyncService implements V1SyncUseCase {
                 yield new SyncChange(ownerId, exp.changeId(), SyncRecordKind.EXPENSE, exp.record().id().toString(), SyncChangeStatus.APPLIED, null);
             }
             case V1SyncChangeCommand.SubscriptionChange sub -> {
-                RecordApplyOutcome outcome = recordSyncService.applySubscription(ownerId, sub.record());
+                RecordApplyOutcome outcome = batch.applySubscription(sub.record());
                 if (outcome == RecordApplyOutcome.DISCARDED) {
                     discardedSubscriptionIds.add(sub.record().id());
                     yield new SyncChange(ownerId, sub.changeId(), SyncRecordKind.SUBSCRIPTION, sub.record().id().toString(), SyncChangeStatus.DISCARDED, null);

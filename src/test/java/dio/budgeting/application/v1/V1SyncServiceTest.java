@@ -18,6 +18,7 @@ import dio.budgeting.domain.expense.V1Expense;
 import dio.budgeting.domain.subscription.UserSubscriptionRepository;
 import dio.budgeting.domain.subscription.V1Subscription;
 import dio.budgeting.domain.sync.RecordChangeLogRepository;
+import dio.budgeting.domain.sync.SyncBatchRepository;
 import dio.budgeting.domain.sync.SyncChange;
 import dio.budgeting.domain.sync.SyncChangeRepository;
 import dio.budgeting.domain.sync.SyncChangeStatus;
@@ -64,6 +65,7 @@ class V1SyncServiceTest {
                 ),
                 store.syncChangeRepository(),
                 store.syncReadRepository(),
+                store.syncBatchRepository(),
                 new ImmediateTransactionRunner()
         );
 
@@ -323,6 +325,61 @@ class V1SyncServiceTest {
                 public void saveAll(List<SyncChange> changes) {
                     for (SyncChange change : changes) {
                         syncChanges.put(change.changeId(), change);
+                    }
+                }
+            };
+        }
+
+        SyncBatchRepository syncBatchRepository() {
+            return new SyncBatchRepository() {
+                @Override
+                public Map<String, UserCategory> findCategoriesByIds(Long ownerId, Collection<String> ids) {
+                    Map<String, UserCategory> found = new HashMap<>();
+                    for (String id : ids) {
+                        SyncReadRepository.RevisionedCategory cat = categories.get(id);
+                        if (cat != null) {
+                            found.put(id, cat.record().toUserCategory(ownerId));
+                        }
+                    }
+                    return found;
+                }
+
+                @Override
+                public Map<UUID, Transaction> findExpensesByExternalIds(Long ownerId, Collection<UUID> externalIds) {
+                    return Map.of();
+                }
+
+                @Override
+                public Map<UUID, V1Subscription> findSubscriptionsByIds(Long ownerId, Collection<UUID> ids) {
+                    Map<UUID, V1Subscription> found = new HashMap<>();
+                    for (UUID id : ids) {
+                        SyncReadRepository.RevisionedSubscription sub = subscriptions.get(id);
+                        if (sub != null) {
+                            found.put(id, sub.record());
+                        }
+                    }
+                    return found;
+                }
+
+                @Override
+                public void applyBatch(Long ownerId, BatchWrite write) {
+                    for (UserCategory c : write.categoriesToInsert()) {
+                        putCategory(ownerId, c.toV1Category());
+                    }
+                    for (UserCategory c : write.categoriesToUpdate()) {
+                        putCategory(ownerId, c.toV1Category());
+                    }
+                    for (Transaction t : write.expensesToInsert()) {
+                        transactionRepository().save(t);
+                    }
+                    for (Transaction t : write.expensesToUpdate()) {
+                        transactionRepository().save(t);
+                    }
+                    for (V1Subscription s : write.subscriptionsToInsert()) {
+                        subscriptionRepository().save(ownerId, s);
+                    }
+                    for (V1Subscription s : write.subscriptionsToUpdate()) {
+                        subscriptionRepository().save(ownerId, s);
                     }
                 }
             };

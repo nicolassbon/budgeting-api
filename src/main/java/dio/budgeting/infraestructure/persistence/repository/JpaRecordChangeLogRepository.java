@@ -24,25 +24,40 @@ public class JpaRecordChangeLogRepository implements RecordChangeLogRepository {
 
     @Override
     public void saveCategoryChange(Long ownerId, String outcome, V1Category record, Instant loggedAt) {
-        ObjectNode node = jsonMapper.createObjectNode();
-        node.put("id", record.id());
-        node.put("name", record.name());
-        node.put("deleted", record.deleted());
-        node.put("updatedAt", record.updatedAt());
-
         repository.save(new RecordChangeLogEntity(
                 null,
                 ownerId,
                 "category",
                 record.id(),
                 outcome,
-                jsonMapper.writeValueAsString(node),
+                toCategoryRecordJson(jsonMapper, record),
                 loggedAt
         ));
     }
 
     @Override
     public void saveSubscriptionChange(Long ownerId, String outcome, V1Subscription record, Instant loggedAt) {
+        repository.save(new RecordChangeLogEntity(
+                null,
+                ownerId,
+                "subscription",
+                record.id().toString(),
+                outcome,
+                toSubscriptionRecordJson(jsonMapper, record),
+                loggedAt
+        ));
+    }
+
+    static String toCategoryRecordJson(JsonMapper jsonMapper, V1Category record) {
+        ObjectNode node = jsonMapper.createObjectNode();
+        node.put("id", record.id());
+        node.put("name", record.name());
+        node.put("deleted", record.deleted());
+        node.put("updatedAt", record.updatedAt());
+        return jsonMapper.writeValueAsString(node);
+    }
+
+    static String toSubscriptionRecordJson(JsonMapper jsonMapper, V1Subscription record) {
         ObjectNode node = jsonMapper.createObjectNode();
         node.put("id", record.id().toString());
         node.put("name", record.name());
@@ -54,15 +69,6 @@ public class JpaRecordChangeLogRepository implements RecordChangeLogRepository {
         node.put("ended", record.ended());
         node.put("deleted", record.deleted());
         node.put("updatedAt", record.updatedAt());
-
-        repository.save(new RecordChangeLogEntity(
-                null,
-                ownerId,
-                "subscription",
-                record.id().toString(),
-                outcome,
-                jsonMapper.writeValueAsString(node),
-                loggedAt
-        ));
+        return jsonMapper.writeValueAsString(node);
     }
 }

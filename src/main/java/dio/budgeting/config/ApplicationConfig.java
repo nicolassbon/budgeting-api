@@ -26,6 +26,7 @@ import dio.budgeting.domain.category.UserCategoryRepository;
 import dio.budgeting.domain.expense.ExpenseChangeLogRepository;
 import dio.budgeting.domain.subscription.UserSubscriptionRepository;
 import dio.budgeting.domain.sync.RecordChangeLogRepository;
+import dio.budgeting.domain.sync.SyncBatchRepository;
 import dio.budgeting.domain.sync.SyncChangeRepository;
 import dio.budgeting.domain.sync.SyncReadRepository;
 import dio.budgeting.domain.user.PasswordResetTokenRepository;
@@ -136,12 +137,14 @@ public class ApplicationConfig {
                                 V1RecordSyncService recordSyncService,
                                 SyncChangeRepository syncChangeRepository,
                                 SyncReadRepository syncReadRepository,
+                                SyncBatchRepository syncBatchRepository,
                                 TransactionRunner transactionRunner) {
         return new V1SyncService(
                 userRepository,
                 recordSyncService,
                 syncChangeRepository,
                 syncReadRepository,
+                syncBatchRepository,
                 transactionRunner
         );
     }
